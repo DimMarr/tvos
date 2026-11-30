@@ -9,7 +9,10 @@ Checks, in order:
      unanswered goes back by itself), Match content frame rate set to Off,
   3. Wi-Fi: the test access point (services.d/wifi-testbed.toml) is joined
      through the UI, the password typed on the keyboard and never logged,
-  4. Settings > System and Diagnostics, Quick settings,
+  4. Settings > System and Diagnostics; apps: each system app's tile in
+     its own colour on Home, Settings > Apps lists them with where they
+     come from, an app's page opens it and Back returns to the page;
+     Quick settings,
   5. any USB keyboard and mouse hot-plugged over QMP is accepted (no
      allowlist): the keyboard drives the shell, the mouse is ignored,
   6. audio: the analog output, a USB audio device with its own setting
@@ -91,10 +94,41 @@ class Qmp:
         ppm = os.path.join(OUT, name + ".ppm")
         self.cmd("screendump", filename=ppm)
         time.sleep(0.3)
+        self.frame = read_ppm(ppm)
         png = os.path.join(OUT, name + ".png")
         subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", ppm, png], check=False)
         os.remove(ppm)
         return png
+
+
+def read_ppm(path):
+    """A binary PPM (QEMU's screendump) as (width, height, RGB bytes)."""
+    with open(path, "rb") as f:
+        data = f.read()
+    fields, pos = [], 0
+    while len(fields) < 4:
+        while data[pos:pos + 1].isspace():
+            pos += 1
+        if data[pos:pos + 1] == b"#":
+            pos = data.index(b"\n", pos)
+            continue
+        end = pos
+        while not data[end:end + 1].isspace():
+            end += 1
+        fields.append(data[pos:end])
+        pos = end
+    w, h = int(fields[1]), int(fields[2])
+    return w, h, data[pos + 1:]
+
+
+def pixel(frame, x, y):
+    w, _, rgb = frame
+    i = (y * w + x) * 3
+    return tuple(rgb[i:i + 3])
+
+
+def is_colour(frame, x, y, rgb, tolerance=2):
+    return all(abs(a - b) <= tolerance for a, b in zip(pixel(frame, x, y), rgb))
 
 
 def serial_text():
@@ -145,6 +179,11 @@ try:
     check(wait_for("eth0: 10.0.2.15", 20), "netd configured eth0 over DHCP")
     time.sleep(1)
     q.shot("02-home")
+    # Each system app has its own tile colour (decision 0018): Files green,
+    # Settings graphite.
+    # The apps row runs along the bottom, under the featured title.
+    check(is_colour(q.frame, 150, 950, (0x1E, 0x7A, 0x50)) and is_colour(q.frame, 360, 890, (0x3A, 0x40, 0x4A)),
+          f"Home shows Files and Settings in their own colours {pixel(q.frame, 150, 950)} {pixel(q.frame, 360, 890)}")
 
     q.key("right", "right")
     q.shot("03-home-apps-focus")
@@ -238,7 +277,7 @@ try:
     check(wait_for("wlan0: 192.168.77.10", 30, at), "back on, it rejoined TVOS-Test and got its address")
     time.sleep(1.0)
     q.key("left")
-    for _ in range(5):
+    for _ in range(6):  # Display, Sound, Bluetooth, Apps, Accessibility, [System]
         q.key("down")
     q.key("ret")
     time.sleep(0.5)
@@ -251,6 +290,36 @@ try:
     time.sleep(0.5)
     q.shot("07c-diagnostics-scrolled")
     q.key("esc", "esc")
+
+    # Apps (decision 0018): Settings > Apps lists the system apps, each on
+    # its tile colour; an app's page says where it comes from and opens it.
+    q.key("home", "up", "right", "ret", "left", "down", "down", "down", "right")  # Settings > Apps
+    time.sleep(0.6)
+    q.shot("08-settings-apps")
+    check(is_colour(q.frame, 746, 292, (0x1E, 0x7A, 0x50)) and is_colour(q.frame, 746, 394, (0x3A, 0x40, 0x4A)),
+          f"Settings > Apps lists Files and Settings on their tile colours {pixel(q.frame, 746, 292)} {pixel(q.frame, 746, 394)}")
+    check(is_colour(q.frame, 1200, 250, (0xFF, 0xFF, 0xFF)), "Settings > Apps: focus on the first app")
+    q.key("ret")  # Files' page: Open Files (focused), then ABOUT
+    time.sleep(0.5)
+    q.shot("08b-app-files")
+    check(is_colour(q.frame, 1200, 190, (0xFF, 0xFF, 0xFF)), "Files' page opens on its Open row")
+    at = mark()
+    q.key("ret")  # Open Files
+    check(wait_for("apps: open tvos.files", 5, at), "Files opened from its page in Settings")
+    time.sleep(0.8)
+    q.shot("08c-files-from-settings")
+    check(not is_colour(q.frame, 1200, 190, (0xFF, 0xFF, 0xFF)), "Files is on screen")
+    q.key("esc")  # no drive: focus is on the drives, Back closes Files
+    time.sleep(0.6)
+    q.shot("08d-back-to-app-page")
+    check(is_colour(q.frame, 1200, 190, (0xFF, 0xFF, 0xFF)), "Back from Files returns to its page in Settings")
+    q.key("esc", "down", "ret")  # Settings' own page: nothing to open, it is open
+    time.sleep(0.5)
+    q.shot("08e-app-settings")
+    check(not is_colour(q.frame, 1200, 190, (0xFF, 0xFF, 0xFF)) and is_colour(q.frame, 1200, 300, (0xFF, 0xFF, 0xFF)),
+          "Settings' page has no Open row: focus starts on Source")
+    check("apps: open tvos.settings" not in serial_text()[at:], "Settings never reopened itself")
+    q.key("esc", "esc", "esc")
     q.key("home")
     q.key("compose")
     q.shot("09-quick-settings")

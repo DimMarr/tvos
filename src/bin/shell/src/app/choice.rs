@@ -352,7 +352,7 @@ impl Shell {
             ),
             ChoiceKind::PcmChannels => {
                 let choices = pcm.map(|o| o.pcm_channels.clone()).unwrap_or_default();
-                let max = crate::labels::channels(choices.last().copied().unwrap_or(2));
+                let max = tvos_app_settings::labels::channels(choices.last().copied().unwrap_or(2));
                 (
                     "Channels",
                     "The most channels this device gets when sound is decoded here. Changes apply within seconds, even while a video plays.",
@@ -362,7 +362,7 @@ impl Shell {
                             let d = match c {
                                 0 => format!("As many as the content has, up to {max}."),
                                 2 => "Surround is mixed down to two channels.".into(),
-                                c => format!("Up to {}: content with more channels is mixed down.", crate::labels::channels(c)),
+                                c => format!("Up to {}: content with more channels is mixed down.", tvos_app_settings::labels::channels(c)),
                             };
                             opt(&pcm_channels_label(c), d, None, ChoiceValue::PcmChannels(c))
                         })
@@ -389,7 +389,7 @@ impl Shell {
                     // A Bluetooth device that isn't connected can still be
                     // chosen: choosing it connects it.
                     let (description, unavailable) = match (out, self.bt_audio_connectable(id)) {
-                        (Some(o), _) => (crate::labels::output_kind(o.kind).to_string(), None),
+                        (Some(o), _) => (tvos_app_settings::labels::output_kind(o.kind).to_string(), None),
                         (None, Some(Ok(()))) => {
                             let busy = bt_audio_address(id).and_then(|a| self.bt_device(a)).is_some_and(|d| d.busy);
                             (if busy { "Bluetooth · Connecting…" } else { "Bluetooth · Not connected: choosing it connects it" }.to_string(), None)

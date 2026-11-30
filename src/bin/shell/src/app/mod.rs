@@ -7,8 +7,8 @@
 //! keyboard), `volume` (the volume of outputs that get PCM only),
 //! `featured_view` (Home's featured titles).
 
-use crate::data::{self, Builtin};
-use crate::files;
+use crate::apps::{self, SystemApp};
+use crate::data;
 use crate::keyboard::{self, Key, Page};
 use crate::nav::*;
 use crate::services::{Services, Update};
@@ -16,6 +16,10 @@ use crate::{AppEntry, AppWindow, ChoiceRow, InfoRow, DialogOption, NotificationR
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
+use tvos_app_files::listing as files;
+use tvos_app_settings::{
+    CATEGORIES, CAT_ACCESSIBILITY, CAT_APPS, CAT_DIAGNOSTICS, CAT_DISPLAY, CAT_NETWORK, CAT_REMOTES, CAT_SOUND, CAT_SYSTEM,
+};
 use tvos_display::Mode;
 use tvos_ipc::*;
 use tvos_policy::{DisplayPolicy, StoragePolicy};
@@ -197,6 +201,8 @@ pub struct Shell {
     volume: VolumeView,
     featured: FeaturedView,
     m_featured: Rc<VecModel<crate::FeaturedItem>>,
+    /// App whose page is open (Settings > Apps > app).
+    app_page: Option<SystemApp>,
     init_services: Option<Vec<ServiceStatus>>,
     cec: Option<CecStatus>,
 
@@ -323,6 +329,7 @@ fn icon(name: &str, ui: &AppWindow) -> SharedString {
         "gear" => i.get_gear(),
         "folder" => i.get_folder(),
         "search" => i.get_search(),
+        "grid" => i.get_grid(),
         _ => SharedString::new(),
     }
 }
@@ -335,13 +342,6 @@ fn kernel_version() -> String {
         format!("Linux {}", rel.to_string_lossy())
     } else {
         "Linux".into()
-    }
-}
-
-fn app_icon(i: data::Icon) -> &'static str {
-    match i {
-        data::Icon::Folder => "folder",
-        data::Icon::Gear => "gear",
     }
 }
 
@@ -378,6 +378,7 @@ impl Shell {
             },
             featured: FeaturedView::default(),
             m_featured: Rc::new(VecModel::default()),
+            app_page: None,
             init_services: None,
             cec: None,
             player: PlayerView::default(),
@@ -424,9 +425,12 @@ impl Shell {
         ui.set_choice_options(ModelRc::from(s.m_choice.clone()));
         ui.set_dialog_options(ModelRc::from(s.m_dialog.clone()));
         // The apps never change: Home and All apps show the same list.
-        let apps: Vec<AppEntry> = data::APPS
+        let apps: Vec<AppEntry> = apps::ALL
             .iter()
-            .map(|a| AppEntry { name: a.name.into(), color: data::rgb(a.color), icon: icon(app_icon(a.icon), ui), mono: a.mono.into() })
+            .map(|a| {
+                let m = a.manifest();
+                AppEntry { name: m.name.into(), color: data::rgb(m.color), icon: icon(apps::icon_name(m.icon), ui), mono: apps::mono(m).into() }
+            })
             .collect();
         let apps = ModelRc::new(VecModel::from(apps));
         ui.set_home_apps(apps.clone());
@@ -453,7 +457,7 @@ impl Shell {
     /// (see `ViewCache`).
     fn fill_cache(&mut self) {
         self.cache = None;
-        let rows = (self.nav.screen == Screen::Settings).then(|| self.build_rows(self.nav.settings_cat));
+        let rows = (self.nav.screen == Screen::Settings).then(|| self.build_rows(self.nav.settings.category));
         let choice = match self.choice.clone() {
             Some(k) if self.nav.screen == Screen::Choice => Some((k.clone(), self.choice_page(k))),
             _ => None,
@@ -467,21 +471,25 @@ impl Shell {
         let cache = self.cache.as_ref();
         let enabled = |p: &ChoicePage| p.options.iter().map(|o| o.unavailable.is_none()).collect::<Vec<_>>();
         Counts {
-            home_apps: data::APPS.len() + 1,
-            all_apps: data::APPS.len(),
-            // Off the Settings screen (a Choice or the keyboard over it, or
-            // elsewhere) its rows are the ones last shown.
-            setting_rows: if self.nav.screen == Screen::Settings {
-                match cache.and_then(|c| c.rows.as_ref()) {
-                    Some(r) => r.2.len(),
-                    None => self.build_rows(self.nav.settings_cat).2.len(),
-                }
-            } else {
-                self.rows.len()
+            home_apps: apps::ALL.len() + 1,
+            all_apps: apps::ALL.len(),
+            settings: tvos_app_settings::Counts {
+                // Off the Settings screen (a Choice or the keyboard over it,
+                // or elsewhere) its rows are the ones last shown.
+                rows: if self.nav.screen == Screen::Settings {
+                    match cache.and_then(|c| c.rows.as_ref()) {
+                        Some(r) => r.2.len(),
+                        None => self.build_rows(self.nav.settings.category).2.len(),
+                    }
+                } else {
+                    self.rows.len()
+                },
             },
-            files_volumes: self.files.volumes.len(),
-            files_rows: self.files.entries.len(),
-            files_depth: self.files.path.len(),
+            files: tvos_app_files::Counts {
+                volumes: self.files.volumes.len(),
+                rows: self.files.entries.len(),
+                depth: self.files.path.len(),
+            },
             choice_enabled: match self.choice.clone() {
                 Some(k) if self.nav.screen == Screen::Choice => match cache.and_then(|c| c.choice.as_ref()).filter(|c| c.0 == k) {
                     Some((_, page)) => enabled(page),
@@ -627,10 +635,11 @@ impl Shell {
         self.cache = None;
         match effect {
             Effect::Moved => {}
-            Effect::LaunchApp(i) => match data::APPS[i].builtin {
-                Builtin::Settings => self.nav.open_settings(CAT_DISPLAY),
-                Builtin::Files => self.nav.open_files(),
-            },
+            Effect::LaunchApp(i) => {
+                if let Some(&app) = apps::ALL.get(i) {
+                    self.launch(app);
+                }
+            }
             Effect::ClearNotifications => {
                 self.notifications.clear();
                 self.notifications_version += 1;
@@ -651,7 +660,12 @@ impl Shell {
                     }
                 }
             }
-            Effect::ActivateSetting { row } => self.activate_row(row),
+            Effect::Settings(tvos_app_settings::Effect::Activate { row }) => self.activate_row(row),
+            Effect::Settings(tvos_app_settings::Effect::CloseSubPage) => {
+                self.audio_page = None;
+                self.app_page = None;
+                self.bt_page = None;
+            }
             Effect::PlayPause => {
                 let cmd = if self.player.state == Some(PlaybackState::Playing) {
                     PlayerCommand::Pause
@@ -695,12 +709,8 @@ impl Shell {
             }
             Effect::Volume(d) => self.volume_key(d),
             Effect::Mute => self.mute_key(),
-            Effect::FilesOpen(i) => self.files_open(i),
+            Effect::Files(tvos_app_files::Effect::Open(i)) => self.files_open(i),
             Effect::Choose(i) => self.choose(i),
-            Effect::CloseSubPage => {
-                self.audio_page = None;
-                self.bt_page = None;
-            }
             Effect::KeyPress(r, c) => {
                 let rows = keyboard::rows(self.keyboard.page(), self.keyboard.shift);
                 if let Some(&(key, _)) = rows.get(r).and_then(|row| row.get(c)) {
@@ -722,13 +732,19 @@ impl Shell {
                 }
             }
             Effect::ConfirmMode(false) => self.mode_revert("not kept"),
-            Effect::FilesParent => {
+            Effect::Files(tvos_app_files::Effect::Parent) => {
                 self.files.restore = self.files.path.pop();
                 self.files_load();
             }
         }
     }
 
+
+    /// Bring `app` to the front.
+    pub(super) fn launch(&mut self, app: SystemApp) {
+        log::info!("apps: open {}", app.manifest().id);
+        self.nav.launch(app);
+    }
 
     fn dialog_content(&self, kind: DialogKind) -> (String, String, Vec<DialogOption>) {
         let opt = |label: String, danger: bool| DialogOption { label: label.into(), danger };
@@ -880,7 +896,7 @@ impl Shell {
         // an interface gets an address): keep focus on the same item.
         let focused = self
             .rows
-            .get(self.nav.settings_row)
+            .get(self.nav.settings.row)
             .cloned()
             .filter(|id| *id != RowId::Info && self.nav.screen == Screen::Settings);
         self.update_inner(u);
@@ -889,11 +905,11 @@ impl Shell {
             let ids = if self.nav.screen == Screen::Settings {
                 self.rows.clone()
             } else {
-                self.build_rows(self.nav.settings_cat).2
+                self.build_rows(self.nav.settings.category).2
             };
             if let Some(i) = ids.iter().position(|x| *x == id) {
-                if i != self.nav.settings_row {
-                    self.nav.settings_row = i;
+                if i != self.nav.settings.row {
+                    self.nav.settings.row = i;
                     self.sync();
                 }
             }
@@ -975,7 +991,7 @@ impl Shell {
         // (and Bluetooth is on; not on a device's page: scanning slows its
         // connection down).
         let want_scan = self.nav.screen == Screen::Settings
-            && self.nav.settings_cat == CAT_REMOTES
+            && self.nav.settings.category == CAT_REMOTES
             && self.bt_sub_page().is_none()
             && self.store.get().bluetooth_enabled
             && self.bt.as_ref().and_then(|b| b.adapter.as_ref()).is_some_and(|a| a.powered);
@@ -1175,6 +1191,7 @@ impl Shell {
             None => (None, None, None),
         };
         let n = &self.nav;
+        let screen_now = n.screen;
         ui.set_reduce_motion(self.store.get().reduce_motion);
         ui.set_screen(n.screen.index());
         ui.set_quick_open(n.quick_open);
@@ -1195,6 +1212,20 @@ impl Shell {
             },
             &ui,
         ));
+
+        // The breadcrumb of an app: where Back goes. Only while it is in
+        // front, so a screen fading out keeps its own.
+        if matches!(screen_now, Screen::Settings | Screen::Files) {
+            ui.set_back_label(
+                match n.back_to() {
+                    Screen::AllApps => "Apps",
+                    Screen::Settings => "Settings",
+                    Screen::Files => "Files",
+                    _ => "Home",
+                }
+                .into(),
+            );
+        }
 
         // Home and All apps (their list is filled once, in `new`)
         ui.set_home_zone(n.home_zone.index());
@@ -1217,11 +1248,11 @@ impl Shell {
 
         // Settings
         let screen = n.screen;
-        ui.set_settings_category(n.settings_cat as i32);
-        ui.set_settings_in_detail(n.settings_in_detail);
-        ui.set_settings_row(n.settings_row as i32);
+        ui.set_settings_category(n.settings.category as i32);
+        ui.set_settings_in_detail(n.settings.in_detail);
+        ui.set_settings_row(n.settings.row as i32);
         if screen == Screen::Settings {
-            let (title, rows, ids) = cached_rows.unwrap_or_else(|| self.build_rows(self.nav.settings_cat));
+            let (title, rows, ids) = cached_rows.unwrap_or_else(|| self.build_rows(self.nav.settings.category));
             ui.set_detail_title(title.into());
             update_model(&self.m_rows, rows);
             self.rows = ids;
@@ -1300,7 +1331,7 @@ impl Shell {
         let scroll = (bottom + 120.0 - CHOICE_VIEWPORT).clamp(0.0, (content - CHOICE_VIEWPORT).max(0.0));
         let parent = match self.sub_page_device() {
             Some(id) => self.store.get().audio_name(&id, ""),
-            None => CATEGORIES[self.nav.settings_cat].0.to_string(),
+            None => CATEGORIES[self.nav.settings.category].0.to_string(),
         };
         ui.set_choice_parent(parent.into());
         ui.set_choice_focus(focus as i32);

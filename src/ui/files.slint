@@ -8,6 +8,8 @@ import { Icon, NavItem, ListRow } from "components.slint";
 
 export component FilesScreen {
     in property <bool> active;
+    // Where Back goes: the breadcrumb names it.
+    in property <string> back: "Home";
     in property <[NavEntry]> drives;
     in property <int> drive;
     in property <bool> in-list;
@@ -41,7 +43,7 @@ export component FilesScreen {
                 color: Theme.text-2;
             }
             Text {
-                text: "Home";
+                text: root.back;
                 color: Theme.text-2;
                 font-family: Theme.ui-font;
                 font-size: 22px;

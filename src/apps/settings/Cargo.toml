@@ -1,0 +1,10 @@
+[package]
+name = "tvos-app-settings"
+description = "Settings, the system app that configures the box: its categories and how focus moves through them"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+tvos-app.workspace = true
+tvos-ipc.workspace = true

@@ -35,9 +35,9 @@ impl Shell {
             .map(|v| NavEntry { label: files::volume_name(v).into(), icon: ui.global::<crate::Icons>().get_drive() })
             .collect();
         update_model(&self.m_drives, drives);
-        ui.set_files_drive(self.nav.files_volume as i32);
-        ui.set_files_in_list(self.nav.files_in_list);
-        ui.set_files_row(self.nav.files_row as i32);
+        ui.set_files_drive(self.nav.files.volume as i32);
+        ui.set_files_in_list(self.nav.files.in_list);
+        ui.set_files_row(self.nav.files.row as i32);
 
         let (title, info, empty) = match self.files_volume() {
             None => (
@@ -118,7 +118,7 @@ impl Shell {
             files::Kind::Folder => {
                 self.files.path.push(e.name);
                 self.files.restore = None;
-                self.nav.files_row = 0;
+                self.nav.files.row = 0;
                 self.files_load();
             }
             files::Kind::Video | files::Kind::Audio => {
@@ -143,7 +143,7 @@ impl Shell {
     }
 
     pub(super) fn files_volume(&self) -> Option<&Volume> {
-        self.files.volumes.get(self.nav.files_volume)
+        self.files.volumes.get(self.nav.files.volume)
     }
 
     /// Keep the loaded folder in step with the focused drive. Called after
@@ -157,7 +157,7 @@ impl Shell {
             self.files.volume_id = want;
             self.files.path.clear();
             self.files.restore = None;
-            self.nav.files_row = 0;
+            self.nav.files.row = 0;
             self.files_load();
         }
     }
@@ -209,7 +209,7 @@ impl Shell {
         }
         if let Some(name) = self.files.restore.take() {
             if let Some(i) = self.files.entries.iter().position(|e| e.name == name) {
-                self.nav.files_row = i;
+                self.nav.files.row = i;
             }
         }
         let c = self.counts();
@@ -250,10 +250,10 @@ impl Shell {
         self.files.volumes = volumes;
         if let Some(id) = focused {
             match self.files.volumes.iter().position(|v| v.id == id) {
-                Some(i) => self.nav.files_volume = i,
+                Some(i) => self.nav.files.volume = i,
                 None => {
-                    self.nav.files_in_list = false;
-                    self.nav.files_volume = 0;
+                    self.nav.files.in_list = false;
+                    self.nav.files.volume = 0;
                 }
             }
         }
@@ -265,7 +265,7 @@ impl Shell {
         let n = self.files.entries.len();
         let content = n as f32 * FILES_PITCH - 8.0 + 32.0;
         let max = (content - FILES_VIEWPORT).max(0.0);
-        let top = self.nav.files_row as f32 * FILES_PITCH;
+        let top = self.nav.files.row as f32 * FILES_PITCH;
         let mut s = self.files.scroll;
         if top + 88.0 + FILES_PITCH > s + FILES_VIEWPORT {
             s = top + 88.0 + FILES_PITCH - FILES_VIEWPORT;

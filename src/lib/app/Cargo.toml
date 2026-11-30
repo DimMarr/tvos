@@ -1,0 +1,9 @@
+[package]
+name = "tvos-app"
+description = "What makes something a TV OS application: its manifest and how the shell runs it"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+tvos-ipc.workspace = true

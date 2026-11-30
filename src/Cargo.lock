@@ -4290,6 +4290,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "tvos-app"
+version = "0.1.0"
+dependencies = [
+ "tvos-ipc",
+]
+
+[[package]]
+name = "tvos-app-files"
+version = "0.1.0"
+dependencies = [
+ "log",
+ "tvos-app",
+ "tvos-ipc",
+]
+
+[[package]]
+name = "tvos-app-settings"
+version = "0.1.0"
+dependencies = [
+ "tvos-app",
+ "tvos-ipc",
+]
+
+[[package]]
 name = "tvos-audiod"
 version = "0.1.0"
 dependencies = [
@@ -4458,6 +4482,9 @@ dependencies = [
  "slint",
  "slint-build",
  "toml 0.8.23",
+ "tvos-app",
+ "tvos-app-files",
+ "tvos-app-settings",
  "tvos-display",
  "tvos-input",
  "tvos-ipc",

@@ -29,6 +29,9 @@ tvos-settings.workspace = true
 tvos-input.workspace = true
 tvos-display.workspace = true
 tvos-media.workspace = true
+tvos-app.workspace = true
+tvos-app-files.workspace = true
+tvos-app-settings.workspace = true
 # Only for the headless `bench:` step (dumb buffers without display control).
 drm = "0.15"
 

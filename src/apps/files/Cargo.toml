@@ -1,0 +1,11 @@
+[package]
+name = "tvos-app-files"
+description = "Files, the system app that browses USB drives: what it lists and how focus moves through it"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+tvos-app.workspace = true
+tvos-ipc.workspace = true
+log.workspace = true

@@ -1,15 +1,5 @@
 use super::*;
 
-pub(super) const CATEGORIES: [(&str, &str); CAT_COUNT] = [
-    ("Network & internet", "wifi"),
-    ("Display", "monitor"),
-    ("Sound", "volume"),
-    ("Bluetooth & accessories", "bluetooth"),
-    ("Accessibility", "accessibility"),
-    ("System", "info"),
-    ("Diagnostics", "activity"),
-];
-
 /// What OK on a settings row does.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum RowId {
@@ -45,6 +35,10 @@ pub(super) enum RowId {
     RestartService(String),
     Restart,
     Poweroff,
+    /// Opens this app's page (Settings > Apps).
+    App(SystemApp),
+    /// Opens the app itself.
+    OpenApp(SystemApp),
 }
 
 pub(super) fn surround_description(m: SurroundMode) -> &'static str {
@@ -71,7 +65,7 @@ pub(super) fn pcm_effective(saved: u32, choices: &[u32]) -> u32 {
 }
 
 pub(super) fn pcm_rate_label(r: u32) -> String {
-    if r == 0 { "Auto".into() } else { crate::labels::rate(r) }
+    if r == 0 { "Auto".into() } else { tvos_app_settings::labels::rate(r) }
 }
 
 pub(super) fn pcm_bits_label(b: u32) -> String {
@@ -79,13 +73,13 @@ pub(super) fn pcm_bits_label(b: u32) -> String {
 }
 
 pub(super) fn pcm_channels_label(c: u32) -> String {
-    if c == 0 { "Auto".into() } else { crate::labels::channels(c) }
+    if c == 0 { "Auto".into() } else { tvos_app_settings::labels::channels(c) }
 }
 
 pub(super) fn pcm_rate_description(r: u32) -> String {
     match r {
         0 => "The content's own rate where the device takes it, else 48 kHz.".into(),
-        r => format!("Everything is resampled to {}.", crate::labels::rate(r)),
+        r => format!("Everything is resampled to {}.", tvos_app_settings::labels::rate(r)),
     }
 }
 
@@ -334,7 +328,16 @@ impl Shell {
             }
             RowId::AudioDevice(id) => {
                 self.audio_page = Some(id.clone());
-                self.nav.open_sub_page();
+                self.nav.settings.open_sub_page();
+                Ok(())
+            }
+            RowId::App(app) => {
+                self.app_page = Some(app);
+                self.nav.settings.open_sub_page();
+                Ok(())
+            }
+            RowId::OpenApp(app) => {
+                self.launch(app);
                 Ok(())
             }
             RowId::DevicePassthrough(fmt) => {
@@ -373,7 +376,7 @@ impl Shell {
                         s.audio_output = None;
                     }
                 });
-                self.nav.settings_row = self.nav.settings_sub.take().unwrap_or(0);
+                self.nav.settings.close_sub_page();
                 self.toast(format!("{name} forgotten"), 1);
                 r
             }
@@ -404,7 +407,7 @@ impl Shell {
                 let Some(address) = self.bt_page.take() else { return };
                 let name = self.bt_device(&address).map(|d| d.name.clone()).unwrap_or(address.clone());
                 self.bt_request(BtRequest::Forget { address: address.clone() });
-                self.nav.settings_row = self.nav.settings_sub.take().unwrap_or(0);
+                self.nav.settings.close_sub_page();
                 self.toast(format!("{name} forgotten"), 1);
                 self.store.update(|s| s.bt_auto_connect_off.retain(|a| *a != address))
             }
@@ -424,7 +427,7 @@ impl Shell {
             }
             RowId::BtDevice(address) => {
                 self.bt_page = Some(address);
-                self.nav.open_sub_page();
+                self.nav.settings.open_sub_page();
                 Ok(())
             }
             RowId::BtPair(address) => {
@@ -681,12 +684,12 @@ impl Shell {
 
     /// The Bluetooth device whose page is open, while it is.
     pub(super) fn bt_sub_page(&self) -> Option<String> {
-        self.nav.settings_sub.and(self.bt_page.clone()).filter(|_| self.nav.settings_cat == CAT_REMOTES)
+        self.nav.settings.sub.and(self.bt_page.clone()).filter(|_| self.nav.settings.category == CAT_REMOTES)
     }
 
     /// The audio device whose page is open, while it is.
     pub(super) fn sub_page_device(&self) -> Option<String> {
-        self.nav.settings_sub.and(self.audio_page.clone()).filter(|_| self.nav.settings_cat == CAT_SOUND)
+        self.nav.settings.sub.and(self.audio_page.clone()).filter(|_| self.nav.settings.category == CAT_SOUND)
     }
 
     /// Every audio device the box knows: the connected ones (in use first),
@@ -813,20 +816,20 @@ impl Shell {
                     .supported_passthrough
                     .iter()
                     .filter(|f| !dev.passthrough_off.contains(f))
-                    .map(|f| crate::labels::passthrough_short(f))
+                    .map(|f| tvos_app_settings::labels::passthrough_short(f))
                     .collect();
                 if !on.is_empty() {
                     summary.push(format!("passes through {}", on.join(", ")));
                 }
             }
             if dev.pcm_rate != 0 {
-                summary.push(crate::labels::rate(dev.pcm_rate));
+                summary.push(tvos_app_settings::labels::rate(dev.pcm_rate));
             }
             if dev.pcm_bits != 0 {
                 summary.push(pcm_bits_label(dev.pcm_bits));
             }
             if dev.pcm_channels != 0 && dev.surround != SurroundMode::Stereo {
-                summary.push(format!("up to {}", crate::labels::channels(dev.pcm_channels)));
+                summary.push(format!("up to {}", tvos_app_settings::labels::channels(dev.pcm_channels)));
             }
             if dev.delay_ms != 0 {
                 summary.push(format!("delay {}", delay_label(dev.delay_ms)));
@@ -893,7 +896,7 @@ impl Shell {
         match out {
             Some(o) if !o.supported_passthrough.is_empty() => {
                 for (i, f) in o.supported_passthrough.iter().enumerate() {
-                    let r = rows.push(RowId::DevicePassthrough(f.clone()), crate::labels::passthrough_full(f), "");
+                    let r = rows.push(RowId::DevicePassthrough(f.clone()), tvos_app_settings::labels::passthrough_full(f), "");
                     if i == 0 {
                         r.header = "PASSTHROUGH".into();
                     }
@@ -938,7 +941,7 @@ impl Shell {
         let rate = pcm_effective(dev.pcm_rate, &o.pcm_rates);
         let r = match only(&o.pcm_rates) {
             Some(r) => {
-                let row = rows.info("Sample rate", crate::labels::rate(r));
+                let row = rows.info("Sample rate", tvos_app_settings::labels::rate(r));
                 row.description = only_one.into();
                 row
             }
@@ -964,11 +967,11 @@ impl Shell {
         if dev.surround == SurroundMode::Stereo {
             rows.info("Channels", "Stereo").description = "Set by Surround sound.".into();
         } else if o.pcm_channels.len() <= 1 {
-            rows.info("Channels", crate::labels::channels(max)).description = only_one.into();
+            rows.info("Channels", tvos_app_settings::labels::channels(max)).description = only_one.into();
         } else {
             rows.push(RowId::Choice(ChoiceKind::PcmChannels), "Channels", pcm_channels_label(channels)).description = match channels {
-                0 => format!("As many as the content has, up to {}.", crate::labels::channels(max)),
-                c => format!("Up to {}: content with more channels is mixed down.", crate::labels::channels(c)),
+                0 => format!("As many as the content has, up to {}.", tvos_app_settings::labels::channels(max)),
+                c => format!("Up to {}: content with more channels is mixed down.", tvos_app_settings::labels::channels(c)),
             }
             .into();
         }
@@ -1026,11 +1029,57 @@ impl Shell {
         rows.finish()
     }
 
+    // ------------------------------------------------------------ apps ----
+
+    /// The app whose page is open, while it is.
+    pub(super) fn sub_page_app(&self) -> Option<SystemApp> {
+        self.nav.settings.sub.and(self.app_page).filter(|_| self.nav.settings.category == CAT_APPS)
+    }
+
+    /// Every app on the box, with where it comes from.
+    pub(super) fn apps_rows(&self, ui: &AppWindow) -> (Vec<SettingRow>, Vec<RowId>) {
+        let mut rows = Rows::default();
+        for (i, app) in apps::ALL.into_iter().enumerate() {
+            let m = app.manifest();
+            let r = rows.push(RowId::App(app), m.name, m.origin.label());
+            if i == 0 {
+                r.header = "SYSTEM APPS".into();
+            }
+            r.icon = icon(apps::icon_name(m.icon), ui);
+            r.badge = data::rgb(m.color);
+            r.description = m.summary.into();
+        }
+        rows.finish()
+    }
+
+    /// One app's page: open it, and what it is.
+    pub(super) fn app_page_rows(&self, app: SystemApp) -> (Vec<SettingRow>, Vec<RowId>) {
+        let m = app.manifest();
+        let mut rows = Rows::default();
+        // Settings is already open: no row to open it again.
+        if app != SystemApp::Settings {
+            let r = rows.push(RowId::OpenApp(app), &format!("Open {}", m.name), "");
+            r.kind = kind::ACTION;
+            r.description = m.summary.into();
+        }
+        let r = rows.info("Source", m.origin.label());
+        r.header = "ABOUT".into();
+        r.description = m.origin.description().into();
+        rows.info("Version", m.version);
+        rows.info("Identifier", m.id);
+        rows.finish()
+    }
+
     /// Title, rows and row actions for a category.
     pub(super) fn build_rows(&self, cat: usize) -> (String, Vec<SettingRow>, Vec<RowId>) {
-        let title = match (self.sub_page_device().filter(|_| cat == CAT_SOUND), self.bt_sub_page().filter(|_| cat == CAT_REMOTES)) {
-            (Some(id), _) => self.store.get().audio_name(&id, ""),
-            (_, Some(address)) => self.bt_device(&address).map(|d| d.name.clone()).unwrap_or(address),
+        let title = match (
+            self.sub_page_device().filter(|_| cat == CAT_SOUND),
+            self.bt_sub_page().filter(|_| cat == CAT_REMOTES),
+            self.sub_page_app().filter(|_| cat == CAT_APPS),
+        ) {
+            (Some(id), _, _) => self.store.get().audio_name(&id, ""),
+            (_, Some(address), _) => self.bt_device(&address).map(|d| d.name.clone()).unwrap_or(address),
+            (_, _, Some(app)) => app.manifest().name.to_string(),
             _ => CATEGORIES[cat].0.to_string(),
         };
         let Some(ui) = self.ui.upgrade() else { return (title, vec![], vec![]) };
@@ -1044,6 +1093,10 @@ impl Shell {
             CAT_REMOTES => match self.bt_sub_page() {
                 Some(address) => self.bt_device_rows(&address),
                 None => self.bt_rows(&ui),
+            },
+            CAT_APPS => match self.sub_page_app() {
+                Some(app) => self.app_page_rows(app),
+                None => self.apps_rows(&ui),
             },
             CAT_ACCESSIBILITY => {
                 let mut rows = Rows::default();

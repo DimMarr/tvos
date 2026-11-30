@@ -1,4 +1,5 @@
-//! Files app: directory listing and the rules for what it shows.
+//! What Files lists, and how: directory listing and the rules for what it
+//! shows.
 //!
 //! Only drives devd reports as volumes are browsable, and only below their
 //! mount point: names come from `read_dir` and symlinks are never followed,

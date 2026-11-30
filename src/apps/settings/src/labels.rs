@@ -1,5 +1,5 @@
-//! Names the UI gives audio devices and formats, shared by Settings and
-//! Settings > Diagnostics.
+//! Names Settings gives audio devices and formats. The shell uses them
+//! wherever it says the same things (the player's information panel).
 
 use tvos_ipc::OutputKind;
 

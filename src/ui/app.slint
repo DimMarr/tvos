@@ -67,6 +67,8 @@ export component AppWindow inherits Window {
     in property <int> featured-index;
 
     in property <[AppEntry]> all-apps;
+    // The screen Back returns to from Settings or Files, for their breadcrumb.
+    in property <string> back-label: "Home";
     in property <int> all-apps-focus;
 
     in property <int> quick-focus;
@@ -188,6 +190,7 @@ export component AppWindow inherits Window {
             shown: root.screen == 3;
             SettingsScreen {
                 active: root.screen == 3 && !root.overlay;
+                back: root.back-label;
                 categories: root.categories;
                 category: root.settings-category;
                 in-detail: root.settings-in-detail;
@@ -220,6 +223,7 @@ export component AppWindow inherits Window {
             shown: root.screen == 5;
             FilesScreen {
                 active: root.screen == 5 && !root.overlay;
+                back: root.back-label;
                 drives: root.files-drives;
                 drive: root.files-drive;
                 in-list: root.files-in-list;

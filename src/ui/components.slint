@@ -176,6 +176,9 @@ export component ListRow {
     in property <string> value;
     in property <string> description;
     in property <string> icon;
+    // An app's tile colour: the icon is drawn white on a small tile of it,
+    // the same as on Home, so an app looks the same everywhere.
+    in property <color> badge: transparent;
     in property <int> kind;
     in property <bool> on;
     in property <int> tone; // 0 normal, 1 success, 2 warning, 3 danger
@@ -221,7 +224,21 @@ export component ListRow {
                 color: root.tone-color;
             }
         }
-        if root.icon != "" && !root.card: Icon {
+        if root.icon != "" && root.badge.alpha > 0: Rectangle {
+            y: (parent.height - self.height) / 2;
+            width: 56px;
+            height: 56px;
+            border-radius: Theme.radius-chip;
+            background: root.badge;
+            Icon {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                data: root.icon;
+                size: 28px;
+                color: #FFFFFF;
+            }
+        }
+        if root.icon != "" && !root.card && root.badge.alpha == 0: Icon {
             y: (parent.height - self.height) / 2;
             data: root.icon;
             color: root.focused ? Theme.ground : root.tone == 3 ? Theme.danger : Theme.text-2;

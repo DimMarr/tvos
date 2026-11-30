@@ -15,6 +15,7 @@ settings we control; own the code wherever policy lives.
 | Policy | display modes, audio formats, storage, keymaps | `policy/*.toml` |
 | Services | `shell`, `player`, `netd`, `btd`, `devd`, `audiod`, `cecd` | our code |
 | Third-party daemons | `dbus-daemon`, `iwd` (Wi-Fi), `bluetoothd` (BlueZ), `bluealsa` (A2DP) | started and supervised by init; driven by netd, btd and audiod |
+| Apps | Files and Settings: manifest and focus rules, hosted by the shell | `src/apps/*`, API in `src/lib/app` |
 | UI | Slint, used only as a renderer; we own KMS and evdev | `src/ui/*.slint` |
 
 ## Processes
@@ -68,6 +69,12 @@ All focus and navigation logic is a pure state machine in
 `src/bin/shell/src/nav.rs`; the `.slint` files only render it. That keeps
 D-pad behaviour unit-tested and the views dumb.
 
+Apps (decision 0018) are the same idea one level down: each system app
+(`src/apps/files`, `src/apps/settings`) implements `tvos_app::App`, a pure
+state machine for its own focus with a `const` manifest. `nav.rs` hands the
+app on screen the remote's actions and does what its steps ask; the
+registry is `src/bin/shell/src/apps.rs`.
+
 Backends (`src/bin/shell/src/platform/`):
 
 * `kms`: the device. Opens `/dev/dri/card*`, picks the mode, presents dumb
@@ -89,6 +96,8 @@ Stated plainly so nothing pretends otherwise:
 * **Audio passthrough** to receivers: sound is always decoded to PCM.
 * **A media library, search, profiles, a photo viewer.** The only apps
   are Files and Settings.
+* **Third-party apps**: installing them and running them in their own
+  process (decision 0018).
 * **UI sounds.**
 * **Updates** (A/B with RAUC or SWUpdate).
 * **Raspberry Pi 5 target.** Only the board notes exist.

@@ -19,7 +19,8 @@ buildroot/   Buildroot, pinned (2026.08.2), never edited
 external/    BR2_EXTERNAL: defconfigs, boards (kernel configs, images), tvos package
 src/         Rust workspace
   bin/       init, shell, player, netd, btd, devd, audiod, cecd
-  lib/       display, media, av, alsa, input, ipc, policy, settings
+  lib/       display, media, av, alsa, input, ipc, policy, settings, app
+  apps/      the system apps: files, settings
   ui/        .slint files: theme tokens, components, screens
 policy/      what the box supports, as data
 assets/      fonts (Inter, Space Grotesk; OFL)
@@ -92,11 +93,14 @@ Working:
 - Home: featured films and series full screen, taking turns, with the
   apps along the bottom (docs/decisions/0016-home-featured.md; a fixed
   stand-in list for now);
+- apps: Files and Settings are system apps, each its own crate behind the
+  app API, with its own tile colour; Settings > Apps lists every app and
+  where it comes from (docs/decisions/0018-apps.md);
 - notifications with a history in Quick settings (unread count on Home);
   Settings > Diagnostics with what the TV and audio devices report (EDID,
   ELD, USB and codec descriptors).
 
-The only apps are Files and Settings. Not yet: a media library (no recently
+The only apps are Files and Settings. Not yet: third-party apps, a media library (no recently
 played or continue watching on Home), search, profiles, HDR output
 and tone mapping, audio passthrough to receivers, picture subtitle files
 (.sup), a photo viewer, Enterprise Wi-Fi, Bluetooth headset microphones and codecs beyond

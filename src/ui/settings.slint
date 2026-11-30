@@ -8,6 +8,8 @@ export component SettingsScreen {
     in property <bool> in-detail;
     in property <int> row-index;
     in property <bool> active;
+    // Where Back goes: the breadcrumb names it.
+    in property <string> back: "Home";
     in property <string> detail-title;
     in property <[SettingRow]> rows;
     in property <string> version;
@@ -36,7 +38,7 @@ export component SettingsScreen {
                 color: Theme.text-2;
             }
             Text {
-                text: "Home";
+                text: root.back;
                 color: Theme.text-2;
                 font-family: Theme.ui-font;
                 font-size: 22px;
@@ -130,6 +132,7 @@ export component SettingsScreen {
                         value: r.value;
                         description: r.description;
                         icon: r.icon;
+                        badge: r.badge;
                         kind: r.kind;
                         on: r.on;
                         tone: r.tone;
