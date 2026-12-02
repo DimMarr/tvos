@@ -10,9 +10,11 @@ members = [
     "lib/alsa",
     "lib/av",
     "lib/dbus",
+    "lib/http",
     "lib/app",
     "apps/files",
     "apps/settings",
+    "apps/jellyfin",
     "bin/init",
     "bin/shell",
     "bin/player",
@@ -39,9 +41,11 @@ tvos-media = { path = "lib/media" }
 tvos-alsa = { path = "lib/alsa" }
 tvos-av = { path = "lib/av" }
 tvos-dbus = { path = "lib/dbus" }
+tvos-http = { path = "lib/http" }
 tvos-app = { path = "lib/app" }
 tvos-app-files = { path = "apps/files" }
 tvos-app-settings = { path = "apps/settings" }
+tvos-app-jellyfin = { path = "apps/jellyfin" }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

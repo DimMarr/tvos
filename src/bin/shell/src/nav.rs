@@ -8,6 +8,7 @@ use crate::apps::SystemApp;
 use crate::keyboard;
 use tvos_app::{step, App, Step};
 use tvos_app_files::Files;
+use tvos_app_jellyfin::Jellyfin;
 use tvos_app_settings::{Settings, CAT_DISPLAY, CAT_NETWORK};
 use tvos_ipc::Action;
 
@@ -23,6 +24,7 @@ pub enum Screen {
     Choice,
     /// Text entry with the on-screen keyboard (Wi-Fi password).
     Keyboard,
+    Jellyfin,
 }
 
 impl Screen {
@@ -36,6 +38,7 @@ impl Screen {
             Screen::Files => 5,
             Screen::Choice => 6,
             Screen::Keyboard => 7,
+            Screen::Jellyfin => 8,
         }
     }
 }
@@ -108,6 +111,7 @@ pub struct Counts {
     pub all_apps: usize,
     pub settings: tvos_app_settings::Counts,
     pub files: tvos_app_files::Counts,
+    pub jellyfin: tvos_app_jellyfin::Counts,
     /// Options on the Choice screen; `false` = unavailable (greyed out,
     /// focus skips it).
     pub choice_enabled: Vec<bool>,
@@ -133,6 +137,8 @@ pub enum Effect {
     Settings(tvos_app_settings::Effect),
     /// What Files asks for (an entry opened, back to the parent folder).
     Files(tvos_app_files::Effect),
+    /// What Jellyfin asks for (an item opened, a page closed).
+    Jellyfin(tvos_app_jellyfin::Effect),
     /// OK on the Audio output tile: open its list of devices.
     QuickAudioOpen,
     /// Option `i` chosen in the quick settings' audio output list.
@@ -190,6 +196,7 @@ pub struct Nav {
     /// Files reopens on the drive last browsed.
     pub settings: Settings,
     pub files: Files,
+    pub jellyfin: Jellyfin,
     /// The player's information panel is open, scrolled this many steps.
     pub player_info: bool,
     pub player_info_scroll: usize,
@@ -224,6 +231,7 @@ impl Nav {
             quick_notif: None,
             settings: Settings::default(),
             files: Files::default(),
+            jellyfin: Jellyfin::default(),
             player_info: false,
             player_info_scroll: 0,
             player_tracks: None,
@@ -280,6 +288,10 @@ impl Nav {
             SystemApp::Files => {
                 self.files.launch();
                 self.go(Screen::Files);
+            }
+            SystemApp::Jellyfin => {
+                self.jellyfin.launch();
+                self.go(Screen::Jellyfin);
             }
             SystemApp::Settings => {
                 self.settings.launch();
@@ -356,6 +368,7 @@ impl Nav {
         clamp(&mut self.all_apps, c.all_apps);
         self.settings.clamp(&c.settings);
         self.files.clamp(&c.files);
+        self.jellyfin.clamp(&c.jellyfin);
     }
 
     /// Hand `action` to the app in front and turn its steps into effects:
@@ -421,6 +434,7 @@ impl Nav {
             Screen::Settings => self.in_app(|n| &mut n.settings, action, &c.settings, Effect::Settings),
             Screen::Player => self.handle_player(action, c),
             Screen::Files => self.in_app(|n| &mut n.files, action, &c.files, Effect::Files),
+            Screen::Jellyfin => self.in_app(|n| &mut n.jellyfin, action, &c.jellyfin, Effect::Jellyfin),
             Screen::Choice => self.handle_choice(action, c),
             Screen::Keyboard => self.handle_keyboard(action, c),
         }
@@ -804,6 +818,7 @@ mod tests {
             all_apps: 14,
             settings: tvos_app_settings::Counts { rows: 5 },
             files: tvos_app_files::Counts { volumes: 2, rows: 3, depth: 0 },
+            jellyfin: tvos_app_jellyfin::Counts { place: tvos_app_jellyfin::Place::Library, items: 8 },
             choice_enabled: vec![true, false, true],
             quick_audio: vec![true, true, false, true],
             notifications: 3,
@@ -1137,6 +1152,24 @@ mod tests {
         assert_eq!(n.handle(Action::Ok, &c), vec![Effect::Files(tvos_app_files::Effect::Open(0))]);
         n.open_settings(CAT_DISPLAY);
         assert_eq!(n.handle(Action::Ok, &c), vec![Effect::Settings(tvos_app_settings::Effect::Activate { row: 0 })]);
+    }
+
+    #[test]
+    fn jellyfin_opens_and_comes_back_from_the_keyboard_and_the_player() {
+        let c = counts();
+        let mut n = booted();
+        n.launch(SystemApp::Jellyfin);
+        n.handle(Action::Right, &c);
+        assert_eq!(n.handle(Action::Ok, &c), vec![Effect::Jellyfin(tvos_app_jellyfin::Effect::Open(0))]);
+        n.open_keyboard();
+        n.handle(Action::Back, &c);
+        assert_eq!(n.screen, Screen::Jellyfin);
+        n.open_player();
+        n.leave_player();
+        assert_eq!((n.screen, n.jellyfin.in_content), (Screen::Jellyfin, true));
+        n.handle(Action::Back, &c);
+        n.handle(Action::Back, &c);
+        assert_eq!(n.screen, Screen::Home);
     }
 
     #[test]

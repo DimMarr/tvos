@@ -83,6 +83,16 @@ export struct DialogOption {
     danger: bool,
 }
 
+// A film or show in a grid of posters.
+export struct PosterTile {
+    title: string,
+    subtitle: string,
+    has-poster: bool,
+    poster: image,
+    progress: float, // 0: not started, or watched
+    watched: bool,
+}
+
 export struct NavEntry {
     label: string,
     icon: string,

@@ -15,7 +15,7 @@ settings we control; own the code wherever policy lives.
 | Policy | display modes, audio formats, storage, keymaps | `policy/*.toml` |
 | Services | `shell`, `player`, `netd`, `btd`, `devd`, `audiod`, `cecd` | our code |
 | Third-party daemons | `dbus-daemon`, `iwd` (Wi-Fi), `bluetoothd` (BlueZ), `bluealsa` (A2DP) | started and supervised by init; driven by netd, btd and audiod |
-| Apps | Files and Settings: manifest and focus rules, hosted by the shell | `src/apps/*`, API in `src/lib/app` |
+| Apps | Files, Settings and Jellyfin: manifest and focus rules, hosted by the shell | `src/apps/*`, API in `src/lib/app` |
 | UI | Slint, used only as a renderer; we own KMS and evdev | `src/ui/*.slint` |
 
 ## Processes
@@ -70,7 +70,7 @@ All focus and navigation logic is a pure state machine in
 D-pad behaviour unit-tested and the views dumb.
 
 Apps (decision 0018) are the same idea one level down: each system app
-(`src/apps/files`, `src/apps/settings`) implements `tvos_app::App`, a pure
+(`src/apps/files`, `src/apps/settings`, `src/apps/jellyfin`) implements `tvos_app::App`, a pure
 state machine for its own focus with a `const` manifest. `nav.rs` hands the
 app on screen the remote's actions and does what its steps ask; the
 registry is `src/bin/shell/src/apps.rs`.

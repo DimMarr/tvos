@@ -6,16 +6,18 @@ use tvos_app::Manifest;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SystemApp {
     Files,
+    Jellyfin,
     Settings,
 }
 
 /// Every app, in the order Home, All apps and Settings > Apps show them.
-pub const ALL: [SystemApp; 2] = [SystemApp::Files, SystemApp::Settings];
+pub const ALL: [SystemApp; 3] = [SystemApp::Files, SystemApp::Settings, SystemApp::Jellyfin];
 
 impl SystemApp {
     pub fn manifest(self) -> &'static Manifest {
         match self {
             SystemApp::Files => &tvos_app_files::MANIFEST,
+            SystemApp::Jellyfin => &tvos_app_jellyfin::MANIFEST,
             SystemApp::Settings => &tvos_app_settings::MANIFEST,
         }
     }
@@ -30,6 +32,7 @@ pub fn icon_name(i: tvos_app::Icon) -> &'static str {
     match i {
         tvos_app::Icon::Folder => "folder",
         tvos_app::Icon::Gear => "gear",
+        tvos_app::Icon::Film => "film",
     }
 }
 

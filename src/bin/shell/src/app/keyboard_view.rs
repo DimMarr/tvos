@@ -8,6 +8,37 @@ pub(super) enum KeyboardFor {
     /// A name for audio device `id` (empty: its own name again), shown
     /// instead of `reported`, the one it gives itself.
     AudioName { id: String, reported: String },
+    /// Jellyfin: the server's address, a user's name, its password.
+    JellyfinServer,
+    JellyfinUser,
+    JellyfinPassword { user: String },
+}
+
+impl KeyboardFor {
+    /// Hidden, unless the user asks to see it.
+    fn secret(&self) -> bool {
+        matches!(self, KeyboardFor::WifiPassword { .. } | KeyboardFor::JellyfinPassword { .. })
+    }
+
+    /// The shortest text that can be used.
+    fn min_len(&self) -> usize {
+        match self {
+            KeyboardFor::WifiPassword { .. } => keyboard::MIN_PASSPHRASE,
+            // A Jellyfin user may have no password.
+            KeyboardFor::AudioName { .. } | KeyboardFor::JellyfinPassword { .. } => 0,
+            KeyboardFor::JellyfinServer | KeyboardFor::JellyfinUser => 1,
+        }
+    }
+
+    fn done_label(&self) -> &'static str {
+        match self {
+            KeyboardFor::WifiPassword { .. } => "Join",
+            KeyboardFor::AudioName { .. } => "Save",
+            KeyboardFor::JellyfinServer => "Connect",
+            KeyboardFor::JellyfinUser => "Next",
+            KeyboardFor::JellyfinPassword { .. } => "Sign in",
+        }
+    }
 }
 
 impl Default for KeyboardFor {
@@ -18,6 +49,8 @@ impl Default for KeyboardFor {
 
 /// Longest name a user can give a device.
 pub(super) const MAX_NAME: usize = 40;
+/// Longest address, user name or password typed for a Jellyfin server.
+const MAX_JELLYFIN: usize = 128;
 
 /// The keyboard screen's text field.
 #[derive(Debug, Default)]
@@ -35,10 +68,18 @@ impl KeyboardView {
         if self.symbols { Page::Symbols } else { Page::Letters }
     }
 
+    pub(super) fn rows(&self) -> Vec<Vec<keyboard::Cap>> {
+        match self.purpose {
+            KeyboardFor::JellyfinServer => keyboard::address_rows(self.page(), self.shift),
+            _ => keyboard::rows(self.page(), self.shift),
+        }
+    }
+
     fn max_len(&self) -> usize {
         match self.purpose {
             KeyboardFor::WifiPassword { .. } => keyboard::MAX_PASSPHRASE,
             KeyboardFor::AudioName { .. } => MAX_NAME,
+            KeyboardFor::JellyfinServer | KeyboardFor::JellyfinUser | KeyboardFor::JellyfinPassword { .. } => MAX_JELLYFIN,
         }
     }
 }
@@ -46,9 +87,9 @@ impl KeyboardView {
 impl Shell {
     pub(super) fn sync_keyboard(&mut self, ui: &AppWindow) {
         let kb = &self.keyboard;
-        let rows = keyboard::rows(kb.page(), kb.shift);
+        let rows = kb.rows();
         let n = kb.text.chars().count();
-        let password = matches!(kb.purpose, KeyboardFor::WifiPassword { .. });
+        let password = kb.purpose.secret();
         let mut caps = Vec::new();
         let mut focus = 0;
         for (r, row) in rows.iter().enumerate() {
@@ -66,7 +107,7 @@ impl Shell {
                     // A name is always shown: that key clears it instead.
                     Key::Reveal if !password => ("Clear".into(), 1),
                     Key::Reveal => (if kb.reveal { "Hide" } else { "Show" }.into(), 1),
-                    Key::Done => (if password { "Join" } else { "Save" }.into(), 2),
+                    Key::Done => (kb.purpose.done_label().into(), 2),
                 };
                 caps.push(KeyCap {
                     label: label.into(),
@@ -75,7 +116,7 @@ impl Shell {
                     w: w as i32,
                     kind,
                     active: key == Key::Shift && kb.shift,
-                    enabled: key != Key::Done || !password || n >= keyboard::MIN_PASSPHRASE,
+                    enabled: key != Key::Done || n >= kb.purpose.min_len(),
                 });
                 x += w as u32;
             }
@@ -85,6 +126,9 @@ impl Shell {
         let (title, subtitle) = match &kb.purpose {
             KeyboardFor::WifiPassword { ssid } => ("Wi-Fi password".to_string(), format!("for {ssid}")),
             KeyboardFor::AudioName { reported, .. } => ("Name".to_string(), format!("for {reported}")),
+            KeyboardFor::JellyfinServer => ("Server address".to_string(), "of your Jellyfin server".to_string()),
+            KeyboardFor::JellyfinUser => ("User name".to_string(), "on your Jellyfin server".to_string()),
+            KeyboardFor::JellyfinPassword { user } => ("Password".to_string(), format!("for {user}")),
         };
         ui.set_kb_title(title.into());
         ui.set_kb_subtitle(subtitle.into());
@@ -94,6 +138,9 @@ impl Shell {
             (Some(e), _) => (e.clone(), true),
             (None, KeyboardFor::AudioName { reported, .. }) if n == 0 => (format!("Empty: called {reported} again"), false),
             (None, KeyboardFor::AudioName { .. }) => (format!("{n} of {MAX_NAME} characters"), false),
+            (None, KeyboardFor::JellyfinServer) if n == 0 => ("Like 192.168.1.20:8096 or jellyfin.example.com".into(), false),
+            (None, KeyboardFor::JellyfinUser) if n == 0 => (String::new(), false),
+            (None, KeyboardFor::JellyfinPassword { .. }) if n == 0 => ("Leave empty if there is none".into(), false),
             (None, _) if n == 0 => (format!("At least {} characters", keyboard::MIN_PASSPHRASE), false),
             (None, _) => (format!("{n} characters"), false),
         };
@@ -123,6 +170,13 @@ impl Shell {
         }
         if let Some(a) = ev.action {
             self.action(a);
+        }
+    }
+
+    /// Enter on a real keyboard (headless scripts).
+    pub fn submit_text(&mut self) {
+        if self.nav.screen == Screen::Keyboard {
+            self.keyboard_edit(Key::Done);
         }
     }
 
@@ -162,7 +216,7 @@ impl Shell {
                 kb.symbols = !kb.symbols;
                 kb.shift = false;
             }
-            Key::Reveal if matches!(kb.purpose, KeyboardFor::AudioName { .. }) => kb.text.clear(),
+            Key::Reveal if !kb.purpose.secret() => kb.text.clear(),
             Key::Reveal => kb.reveal = !kb.reveal,
             Key::Done if matches!(kb.purpose, KeyboardFor::AudioName { .. }) => {
                 let KeyboardFor::AudioName { id, reported } = kb.purpose.clone() else { unreachable!() };
@@ -181,6 +235,18 @@ impl Shell {
                 });
                 if let Err(e) = r {
                     self.save_failed(e);
+                }
+            }
+            Key::Done
+                if matches!(
+                    kb.purpose,
+                    KeyboardFor::JellyfinServer | KeyboardFor::JellyfinUser | KeyboardFor::JellyfinPassword { .. }
+                ) =>
+            {
+                if kb.text.chars().count() >= kb.purpose.min_len() {
+                    let KeyboardView { purpose, text, .. } = std::mem::take(&mut self.keyboard);
+                    self.nav.close_keyboard();
+                    self.jf_typed(purpose, text);
                 }
             }
             Key::Done => {

@@ -32,6 +32,8 @@ tvos-media.workspace = true
 tvos-app.workspace = true
 tvos-app-files.workspace = true
 tvos-app-settings.workspace = true
+tvos-app-jellyfin.workspace = true
+tvos-http.workspace = true
 # Only for the headless `bench:` step (dumb buffers without display control).
 drm = "0.15"
 

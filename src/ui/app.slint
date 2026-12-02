@@ -2,7 +2,7 @@
 // this file only renders it.
 
 import { Theme, Icons } from "theme.slint";
-import { FeaturedItem, AppEntry, NotificationRow, InfoRow, TrackRow, SettingRow, QuickTileData, NavEntry, DialogOption, ChoiceRow, KeyCap } from "types.slint";
+import { FeaturedItem, AppEntry, NotificationRow, InfoRow, TrackRow, SettingRow, QuickTileData, NavEntry, DialogOption, ChoiceRow, KeyCap, PosterTile } from "types.slint";
 import { Icon, Toast, DialogButton, VolumeBar } from "components.slint";
 import { HomeScreen } from "home.slint";
 import { AllAppsScreen } from "allapps.slint";
@@ -12,8 +12,9 @@ import { PlayerScreen } from "player.slint";
 import { FilesScreen } from "files.slint";
 import { ChoiceScreen } from "choice.slint";
 import { KeyboardScreen } from "keyboard.slint";
+import { JellyfinScreen } from "jellyfin.slint";
 
-export { FeaturedItem, AppEntry, NotificationRow, InfoRow, TrackRow, SettingRow, QuickTileData, NavEntry, DialogOption, ChoiceRow, KeyCap, Icons }
+export { FeaturedItem, AppEntry, NotificationRow, InfoRow, TrackRow, SettingRow, QuickTileData, NavEntry, DialogOption, ChoiceRow, KeyCap, PosterTile, Icons }
 
 // A screen layer. The new screen fades in and rises 12px; the old one
 // fades out in half the time and doesn't move, so the two barely overlap.
@@ -46,7 +47,7 @@ export component AppWindow inherits Window {
     // backends feed actions directly from evdev and never go through here.
     callback key(string, bool) -> bool;
 
-    in property <int> screen; // 0 splash, 1 home, 2 all apps, 3 settings, 4 player, 5 files, 6 choice, 7 keyboard
+    in property <int> screen; // 0 splash, 1 home, 2 all apps, 3 settings, 4 player, 5 files, 6 choice, 7 keyboard, 8 jellyfin
     in property <bool> quick-open;
     in property <bool> dialog-open;
     in property <int> dialog-focus;
@@ -129,6 +130,22 @@ export component AppWindow inherits Window {
     in property <bool> kb-hint-warn;
     in property <[KeyCap]> kb-keys;
     in property <int> kb-focus;
+
+    in property <int> jf-place; // 0 setup, 1 library, 2 page
+    in property <[NavEntry]> jf-sections;
+    in property <int> jf-section;
+    in property <bool> jf-in-content;
+    in property <int> jf-focus;
+    in property <int> jf-first;
+    in property <[PosterTile]> jf-tiles;
+    in property <[SettingRow]> jf-rows;
+    in property <length> jf-scroll;
+    in property <string> jf-title;
+    in property <string> jf-info;
+    in property <string> jf-overview;
+    in property <bool> jf-has-poster;
+    in property <image> jf-poster;
+    in property <string> jf-empty;
 
     // The volume of an output that gets PCM only: the indicator a volume
     // key shows.
@@ -262,6 +279,29 @@ export component AppWindow inherits Window {
                 hint-warn: root.kb-hint-warn;
                 keys: root.kb-keys;
                 focus-index: root.kb-focus;
+            }
+        }
+
+        Layer {
+            shown: root.screen == 8;
+            JellyfinScreen {
+                active: root.screen == 8 && !root.overlay;
+                back: root.back-label;
+                place: root.jf-place;
+                sections: root.jf-sections;
+                section: root.jf-section;
+                in-content: root.jf-in-content;
+                focus-index: root.jf-focus;
+                first: root.jf-first;
+                tiles: root.jf-tiles;
+                rows: root.jf-rows;
+                scroll: root.jf-scroll;
+                title: root.jf-title;
+                info: root.jf-info;
+                overview: root.jf-overview;
+                has-poster: root.jf-has-poster;
+                poster: root.jf-poster;
+                empty-text: root.jf-empty;
             }
         }
 

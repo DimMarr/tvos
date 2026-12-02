@@ -1,0 +1,14 @@
+[package]
+name = "tvos-app-jellyfin"
+description = "Jellyfin, the system app that plays a Jellyfin server's films and shows: the server's API and how focus moves"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+tvos-app.workspace = true
+tvos-http.workspace = true
+tvos-ipc.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+log.workspace = true

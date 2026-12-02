@@ -254,6 +254,9 @@ pub fn run(script: &str, connect: bool) {
             // Underscores stand for spaces (steps are split on whitespace).
             with_shell(|s| s.type_text(&text.replace('_', " ")));
             advance(300);
+        } else if step == "enter" {
+            with_shell(|s| s.submit_text());
+            advance(300);
         } else if step == "featured-next" {
             with_shell(|s| s.featured_next());
             advance(1000);

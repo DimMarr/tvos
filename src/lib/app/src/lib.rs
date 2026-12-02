@@ -63,6 +63,7 @@ impl Origin {
 pub enum Icon {
     Folder,
     Gear,
+    Film,
 }
 
 /// What an app tells the shell after a remote action.

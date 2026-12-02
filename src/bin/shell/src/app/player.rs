@@ -7,6 +7,21 @@ pub(super) struct NowPlaying {
     pub(super) subtitle: String,
 }
 
+/// What to play, from where.
+pub(super) struct PlaySource {
+    pub(super) uri: String,
+    /// Sent to the server it comes from (credentials), never shown.
+    pub(super) headers: Vec<(String, String)>,
+    /// Start here, not at the beginning.
+    pub(super) start_ms: u64,
+}
+
+impl PlaySource {
+    pub(super) fn file(uri: String) -> Self {
+        Self { uri, headers: vec![], start_ms: 0 }
+    }
+}
+
 #[derive(Debug, Default)]
 pub(super) struct PlayerView {
     pub(super) now: Option<NowPlaying>,
@@ -21,6 +36,8 @@ pub(super) struct PlayerView {
     pub(super) info: Option<MediaInfo>,
     pub(super) state: Option<PlaybackState>,
     pub(super) position_ms: u64,
+    /// Where to start, until the title has opened.
+    pub(super) start_ms: u64,
     pub(super) controls_until: Option<Instant>,
     pub(super) connected: bool,
     /// Tracks in use (`Track::index`): audio, subtitles.
@@ -96,10 +113,12 @@ impl Shell {
     }
 
     /// Everything that plays goes through here: one player, one screen.
-    pub(super) fn start_playback(&mut self, uri: String, now: NowPlaying) {
+    /// False: it can't.
+    pub(super) fn start_playback(&mut self, source: PlaySource, now: NowPlaying) -> bool {
+        let PlaySource { uri, headers, start_ms } = source;
         if !self.player.connected && !self.try_player() {
             self.toast("The player service isn't running", 2);
-            return;
+            return false;
         }
         self.player.now = Some(now);
         self.player.stats = None;
@@ -108,15 +127,17 @@ impl Shell {
         self.player.info = None;
         self.player.tracks = (None, None);
         self.player.state = Some(PlaybackState::Opening);
-        self.player.position_ms = 0;
+        self.player.position_ms = start_ms;
+        self.player.start_ms = start_ms;
         self.player.signal = DynamicRange::Sdr;
         self.player.plane_refused = String::new();
         // Frames are made at the screen's size, SDR until an HDR video opens.
         self.send_output();
-        self.services.player(PlayerCommand::Open { uri });
+        self.services.player(PlayerCommand::Open { uri, headers });
         self.revert_mode_at = None;
         self.nav.open_player();
         self.show_controls();
+        true
     }
 
     /// Tell the player the screen its frames are for: size, signal, and
@@ -146,6 +167,7 @@ impl Shell {
     }
 
     pub(super) fn stop_playback(&mut self) {
+        self.jf_stopped();
         self.services.player(PlayerCommand::Stop);
         self.host.video(None);
         self.player.video = false;
@@ -206,13 +228,26 @@ impl Shell {
                     self.send_output();
                 }
                 self.player.info = Some(info);
+                let start = std::mem::take(&mut self.player.start_ms);
+                if start > 0 {
+                    self.player.position_ms = start;
+                    self.services.player(PlayerCommand::Seek { position_ms: start });
+                }
+                self.jf_opened();
                 // Start only after the mode switch: TVs blank while they resync.
                 self.services.player(PlayerCommand::Play);
             }
             PlayerEvent::State { state } => {
                 self.player.state = Some(state);
-                if state == PlaybackState::Ended && self.nav.screen == Screen::Player {
-                    self.stop_playback();
+                match state {
+                    PlaybackState::Ended if self.nav.screen == Screen::Player => {
+                        if let Some(i) = self.player.info.as_ref().filter(|i| i.duration_ms > 0) {
+                            self.player.position_ms = i.duration_ms;
+                        }
+                        self.stop_playback();
+                    }
+                    PlaybackState::Playing | PlaybackState::Paused => self.jf_progress(),
+                    _ => {}
                 }
             }
             PlayerEvent::Position { position_ms } => self.player.position_ms = position_ms,

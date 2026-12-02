@@ -135,7 +135,7 @@ impl Shell {
                         None => drive,
                     },
                 };
-                self.start_playback(format!("file://{}", file.display()), now);
+                self.start_playback(PlaySource::file(format!("file://{}", file.display())), now);
             }
             files::Kind::Image => self.toast("Viewing photos isn't in this build", 1),
             files::Kind::Subtitle | files::Kind::Other => self.toast("TV OS can't open this kind of file", 1),

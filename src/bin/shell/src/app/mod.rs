@@ -5,7 +5,7 @@
 //! (Settings rows), `net` (Wi-Fi and Bluetooth), `player` (playback and its
 //! information panel), `files_view` (Files), `keyboard_view` (the on-screen
 //! keyboard), `volume` (the volume of outputs that get PCM only),
-//! `featured_view` (Home's featured titles).
+//! `featured_view` (Home's featured titles), `jellyfin_view` (Jellyfin).
 
 use crate::apps::{self, SystemApp};
 use crate::data;
@@ -29,6 +29,7 @@ use tvos_settings::{FrameRateMatching, HdrMode, Store, SurroundMode, ToneMapping
 mod choice;
 mod featured_view;
 mod files_view;
+mod jellyfin_view;
 mod keyboard_view;
 mod net;
 mod player;
@@ -39,6 +40,7 @@ mod volume;
 use choice::*;
 use featured_view::*;
 use files_view::*;
+use jellyfin_view::*;
 use keyboard_view::*;
 use net::*;
 use player::*;
@@ -246,6 +248,7 @@ pub struct Shell {
     kernel: String,
 
     files: FilesView,
+    jellyfin: JellyfinView,
     /// Load folders on the UI thread (headless renders need determinism).
     pub files_sync: bool,
     supported_formats: String,
@@ -330,6 +333,9 @@ fn icon(name: &str, ui: &AppWindow) -> SharedString {
         "folder" => i.get_folder(),
         "search" => i.get_search(),
         "grid" => i.get_grid(),
+        "film" => i.get_film(),
+        "play" => i.get_play(),
+        "restart" => i.get_restart(),
         _ => SharedString::new(),
     }
 }
@@ -403,6 +409,7 @@ impl Shell {
             last_input: Instant::now(),
             kernel: kernel_version(),
             files: FilesView::default(),
+            jellyfin: JellyfinView::new(),
             files_sync: false,
             supported_formats: StoragePolicy::load()
                 .map(|p| p.filesystem.iter().map(|f| f.name.clone()).collect::<Vec<_>>().join(", "))
@@ -443,6 +450,14 @@ impl Shell {
         ui.set_detail_rows(ModelRc::from(s.m_rows.clone()));
         ui.set_files_drives(ModelRc::from(s.m_drives.clone()));
         ui.set_files_rows(ModelRc::from(s.m_files.clone()));
+        ui.set_jf_tiles(ModelRc::from(s.jellyfin.m_tiles.clone()));
+        ui.set_jf_rows(ModelRc::from(s.jellyfin.m_rows.clone()));
+        let sections: Vec<NavEntry> = tvos_app_jellyfin::SECTIONS
+            .iter()
+            .zip(["film", "tv", "info"])
+            .map(|(l, i)| NavEntry { label: (*l).into(), icon: icon(i, ui) })
+            .collect();
+        ui.set_jf_sections(ModelRc::new(VecModel::from(sections)));
         let cats: Vec<NavEntry> =
             CATEGORIES.iter().map(|(l, i)| NavEntry { label: (*l).into(), icon: icon(i, ui) }).collect();
         ui.set_categories(ModelRc::new(VecModel::from(cats)));
@@ -490,6 +505,7 @@ impl Shell {
                 rows: self.files.entries.len(),
                 depth: self.files.path.len(),
             },
+            jellyfin: self.jf_counts(),
             choice_enabled: match self.choice.clone() {
                 Some(k) if self.nav.screen == Screen::Choice => match cache.and_then(|c| c.choice.as_ref()).filter(|c| c.0 == k) {
                     Some((_, page)) => enabled(page),
@@ -506,7 +522,7 @@ impl Shell {
             },
             notifications: self.notifications.len(),
             player_tracks: if self.nav.player_tracks.is_some() { self.track_lines().len() } else { 0 },
-            keyboard: keyboard::rows(self.keyboard.page(), self.keyboard.shift),
+            keyboard: self.keyboard.rows(),
         }
     }
 
@@ -620,6 +636,7 @@ impl Shell {
             self.notifications_version += 1;
         }
         self.files_reconcile();
+        self.jf_reconcile();
         // Home or Power closed "Keep this refresh rate?" without an answer.
         if self.mode_confirm.is_some() && !matches!(self.nav.dialog, Some(d) if d.kind == DialogKind::ConfirmMode) {
             self.mode_revert("Refresh rate not kept");
@@ -691,6 +708,7 @@ impl Shell {
                     let to = if info.duration_ms > 0 { to.min(info.duration_ms) } else { to };
                     self.player.position_ms = to;
                     self.services.player(PlayerCommand::Seek { position_ms: to });
+                    self.jf_seeked();
                 }
                 self.show_controls();
             }
@@ -710,9 +728,10 @@ impl Shell {
             Effect::Volume(d) => self.volume_key(d),
             Effect::Mute => self.mute_key(),
             Effect::Files(tvos_app_files::Effect::Open(i)) => self.files_open(i),
+            Effect::Jellyfin(e) => self.jf_effect(e),
             Effect::Choose(i) => self.choose(i),
             Effect::KeyPress(r, c) => {
-                let rows = keyboard::rows(self.keyboard.page(), self.keyboard.shift);
+                let rows = self.keyboard.rows();
                 if let Some(&(key, _)) = rows.get(r).and_then(|row| row.get(c)) {
                     self.keyboard_edit(key);
                 }
@@ -744,6 +763,9 @@ impl Shell {
     pub(super) fn launch(&mut self, app: SystemApp) {
         log::info!("apps: open {}", app.manifest().id);
         self.nav.launch(app);
+        if app == SystemApp::Jellyfin {
+            self.jf_launched();
+        }
     }
 
     fn dialog_content(&self, kind: DialogKind) -> (String, String, Vec<DialogOption>) {
@@ -960,6 +982,7 @@ impl Shell {
                 self.player.connected = c;
                 if !c && self.nav.screen == Screen::Player {
                     self.toast("Playback stopped: the player exited", 2);
+                    self.jf_stopped();
                     self.player.state = None;
                     self.nav.leave_player();
                 }
@@ -1018,6 +1041,7 @@ impl Shell {
             changed = true;
         }
         self.featured_tick(now);
+        self.jf_tick();
         if self.volume.osd_until.is_some_and(|t| now >= t) {
             self.volume.osd_until = None;
             changed = true;
@@ -1215,12 +1239,13 @@ impl Shell {
 
         // The breadcrumb of an app: where Back goes. Only while it is in
         // front, so a screen fading out keeps its own.
-        if matches!(screen_now, Screen::Settings | Screen::Files) {
+        if matches!(screen_now, Screen::Settings | Screen::Files | Screen::Jellyfin) {
             ui.set_back_label(
                 match n.back_to() {
                     Screen::AllApps => "Apps",
                     Screen::Settings => "Settings",
                     Screen::Files => "Files",
+                    Screen::Jellyfin => "Jellyfin",
                     _ => "Home",
                 }
                 .into(),
@@ -1260,6 +1285,7 @@ impl Shell {
 
         match screen {
             Screen::Files => self.sync_files(&ui),
+            Screen::Jellyfin => self.sync_jellyfin(&ui),
             Screen::Keyboard => self.sync_keyboard(&ui),
             Screen::Choice => self.sync_choice(&ui, cached_choice),
             _ => {}
