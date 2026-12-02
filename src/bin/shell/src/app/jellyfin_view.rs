@@ -19,7 +19,9 @@ use tvos_http::{Client, Error};
 /// shows above and below.
 const ROW: f32 = 96.0;
 const POSTER_ROW: f32 = 452.0;
-const LIST_TOP: [f32; 4] = [370.0, 170.0, 430.0, 700.0];
+const LIST_TOP: [f32; 4] = [370.0, 170.0, 430.0, 370.0];
+/// Under a code.
+const CODE_LIST_TOP: f32 = 700.0;
 const SETUP_ROW: f32 = 120.0;
 /// Posters are kept at the size they are drawn at.
 const POSTER: (u32, u32) = (320, 480);
@@ -93,6 +95,14 @@ struct Told {
     paused: bool,
 }
 
+/// What is over the app's pages, the last one in front.
+enum Over {
+    Servers,
+    /// A server to add, the one in use untouched until it answers.
+    Add,
+    Code(Code),
+}
+
 /// A code on screen. Dropping it stops the thread that waits for it.
 struct Code {
     text: String,
@@ -125,8 +135,12 @@ enum Open {
     User(PublicUser),
     Code,
     Name,
-    ChangeServer,
-    CancelCode,
+    Servers,
+    /// Use this one of the others.
+    Switch(usize),
+    Add,
+    Remove,
+    Close,
 }
 
 pub(super) struct JellyfinView {
@@ -153,7 +167,9 @@ pub(super) struct JellyfinView {
     typed_server: String,
     /// The server offers sign-in with a code.
     codes: bool,
-    code: Option<Code>,
+    over: Vec<Over>,
+    /// Counts the addresses tried: the answer of an older one is dropped.
+    attempt: u64,
     playing: Option<Playing>,
     tell: Option<Sender<Told>>,
     pub(super) m_tiles: Rc<VecModel<PosterTile>>,
@@ -180,7 +196,8 @@ impl JellyfinView {
             typed_user: String::new(),
             typed_server: String::new(),
             codes: false,
-            code: None,
+            over: Vec::new(),
+            attempt: 0,
             playing: None,
             tell: None,
             m_tiles: Rc::new(VecModel::default()),
@@ -194,12 +211,29 @@ impl JellyfinView {
     }
 
     fn place(&self) -> Place {
-        if self.session.server.is_none() || self.session.user.is_none() {
-            if self.code.is_some() { Place::Code } else { Place::Setup }
+        if !self.over.is_empty() {
+            Place::Over
+        } else if self.session.server.is_none() || self.session.user.is_none() {
+            Place::Setup
         } else if self.pages.is_empty() {
             Place::Library
         } else {
             Place::Page
+        }
+    }
+
+    fn code(&self) -> Option<&Code> {
+        match self.over.last() {
+            Some(Over::Code(c)) => Some(c),
+            _ => None,
+        }
+    }
+
+    /// An address is asked for: the first server, or one to add.
+    fn addressing(&self) -> bool {
+        match self.over.last() {
+            Some(o) => matches!(o, Over::Add),
+            None => self.session.server.is_none(),
         }
     }
 
@@ -210,7 +244,8 @@ impl JellyfinView {
         self.error = None;
         self.users.clear();
         self.codes = false;
-        self.code = None;
+        self.over.clear();
+        self.attempt += 1;
         self.libraries = Default::default();
         self.pages.clear();
         self.posters.clear();
@@ -394,7 +429,8 @@ impl Shell {
         j.epoch += 1; // pages are closed: what they asked for is of no use
         j.busy = false;
         j.error = None;
-        j.code = None;
+        j.over.clear();
+        j.attempt += 1;
         j.pages.clear();
         j.scroll = 0.0;
         // A fresh look at the server each time.
@@ -472,9 +508,10 @@ impl Shell {
             self.jellyfin.error = Some("That isn't an address. It looks like 192.168.1.20:8096 or jellyfin.example.com.".into());
             return;
         }
-        self.jellyfin.forget();
         self.jellyfin.busy = true;
-        let (http, device, epoch) = (self.jellyfin.http.clone(), self.jellyfin.session.device_id.clone(), self.jellyfin.epoch);
+        self.jellyfin.error = None;
+        self.jellyfin.attempt += 1;
+        let (http, device, attempt) = (self.jellyfin.http.clone(), self.jellyfin.session.device_id.clone(), self.jellyfin.attempt);
         std::thread::spawn(move || {
             let mut last = None;
             let mut found = None;
@@ -491,7 +528,7 @@ impl Shell {
                 }
             }
             on_ui(move |s| {
-                if s.jellyfin.epoch != epoch {
+                if s.jellyfin.attempt != attempt {
                     return;
                 }
                 s.jellyfin.busy = false;
@@ -506,11 +543,88 @@ impl Shell {
 
     fn jf_connected(&mut self, server: Server) {
         log::info!("jellyfin: server {} at {}", server.name, server.url);
-        self.jellyfin.session.server = Some(server);
-        self.jellyfin.session.user = None;
+        self.jf_use(server);
+    }
+
+    /// Use `server`, as it was left; the one in use stays signed in.
+    fn jf_use(&mut self, server: Server) {
+        self.jellyfin.forget();
+        self.jellyfin.typed_server.clear();
+        self.jellyfin.typed_user.clear();
+        self.jellyfin.session.use_server(server);
+        self.jf_show_server();
+    }
+
+    /// The server in use changed: its library, or who is watching.
+    fn jf_show_server(&mut self) {
         self.jf_save();
         self.nav.jellyfin.reset();
-        self.jf_load_users();
+        match self.jellyfin.session.user {
+            Some(_) => self.jf_load_section(),
+            None if self.jellyfin.session.server.is_some() => self.jf_load_users(),
+            None => {}
+        }
+    }
+
+    // --------------------------------------------------------- servers ----
+
+    fn jf_open_over(&mut self, o: Over) {
+        self.jellyfin.error = None;
+        self.jellyfin.scroll = 0.0;
+        if matches!(o, Over::Add) {
+            self.jellyfin.typed_server.clear();
+        }
+        self.jellyfin.over.push(o);
+        self.nav.jellyfin.push();
+    }
+
+    /// Back where the list in front was opened from (`Nav` has the focus
+    /// there already when it was Back).
+    fn jf_close_over(&mut self) {
+        if let Some(Over::Add) = self.jellyfin.over.pop() {
+            // Whatever was being tried is of no use any more.
+            self.jellyfin.attempt += 1;
+            self.jellyfin.busy = false;
+        }
+        self.jellyfin.error = None;
+        self.jellyfin.scroll = 0.0;
+    }
+
+    /// Forget the server in use, signing out of it.
+    fn jf_remove_server(&mut self) {
+        self.jf_revoke();
+        self.jellyfin.forget();
+        self.jellyfin.typed_server.clear();
+        self.jellyfin.session.remove_server();
+        self.toast("Server removed", 1);
+        self.jf_show_server();
+    }
+
+    /// What a question asks, and what its button says.
+    pub(super) fn jf_question(&self, kind: DialogKind) -> (String, String, &'static str) {
+        let s = &self.jellyfin.session;
+        let user = s.user.as_ref().map(|u| u.name.as_str()).unwrap_or_default();
+        let server = s.server.as_ref().map(|s| s.name.as_str()).unwrap_or_default();
+        match kind {
+            DialogKind::JellyfinSignOut => (
+                format!("Sign out {user}?"),
+                format!("Watching from {server} again will take a password or a code. Your other servers stay signed in."),
+                "Sign out",
+            ),
+            _ => (
+                format!("Remove {server}?"),
+                "It leaves this box's list, and you are signed out of it. Nothing changes on the server itself.".into(),
+                "Remove",
+            ),
+        }
+    }
+
+    pub(super) fn jf_confirmed(&mut self, kind: DialogKind) {
+        match kind {
+            DialogKind::JellyfinSignOut => self.jf_sign_out(),
+            DialogKind::JellyfinRemove => self.jf_remove_server(),
+            _ => {}
+        }
     }
 
     // -------------------------------------------------- sign in by code ----
@@ -528,8 +642,7 @@ impl Shell {
                     Err(e) => return s.jellyfin.error = Some(explain(&e)),
                 };
                 let cancelled = Arc::new(AtomicBool::new(false));
-                s.jellyfin.code = Some(Code { text: q.code.clone(), cancelled: cancelled.clone() });
-                s.nav.jellyfin.push();
+                s.jf_open_over(Over::Code(Code { text: q.code.clone(), cancelled: cancelled.clone() }));
                 log::info!("jellyfin: waiting for the code");
                 let spawned = std::thread::Builder::new().name("code".into()).spawn(move || {
                     let until = Instant::now() + CODE_LIFE;
@@ -571,8 +684,9 @@ impl Shell {
     }
 
     fn jf_close_code(&mut self) {
-        if self.jellyfin.code.take().is_some() {
-            self.nav.jellyfin.reset();
+        if self.jellyfin.code().is_some() {
+            self.jf_close_over();
+            self.nav.jellyfin.pop();
         }
     }
 
@@ -629,6 +743,15 @@ impl Shell {
 
     /// Sign out here and, quietly, on the server.
     fn jf_sign_out(&mut self) {
+        self.jf_revoke();
+        self.jf_signed_out("Signed out of Jellyfin");
+    }
+
+    /// The server in use forgets our token.
+    fn jf_revoke(&self) {
+        if self.jellyfin.session.user.is_none() {
+            return;
+        }
         if let Some(api) = self.jellyfin.api() {
             std::thread::spawn(move || {
                 if let Err(e) = api.sign_out() {
@@ -636,17 +759,6 @@ impl Shell {
                 }
             });
         }
-        self.jf_signed_out("Signed out of Jellyfin");
-    }
-
-    fn jf_change_server(&mut self) {
-        if self.jellyfin.session.user.is_some() {
-            self.jf_sign_out();
-        }
-        self.jellyfin.forget();
-        self.jellyfin.session.server = None;
-        self.jf_save();
-        self.nav.jellyfin.reset();
     }
 
     fn jf_type(&mut self, purpose: KeyboardFor, text: String) {
@@ -680,10 +792,28 @@ impl Shell {
             open,
             ..Default::default()
         };
-        if j.code.is_some() {
-            return vec![row("Cancel", "", "chevron-left", Open::CancelCode)];
+        match j.over.last() {
+            Some(Over::Code(_)) => return vec![row("Cancel", "", "chevron-left", Open::Close)],
+            Some(Over::Servers) => {
+                let about = |s: &Server, u: &Option<User>| match u {
+                    Some(u) => format!("{} · {}", u.name, s.url),
+                    None => format!("Not signed in · {}", s.url),
+                };
+                let mut rows = Vec::new();
+                if let Some(s) = &j.session.server {
+                    let mut r = row(&s.name, &about(s, &j.session.user), "check", Open::Close);
+                    r.value = "In use".into();
+                    rows.push(r);
+                }
+                for (i, a) in j.session.others.iter().enumerate() {
+                    rows.push(row(&a.server.name, &about(&a.server, &a.user), "ethernet", Open::Switch(i)));
+                }
+                rows.push(row("Add a server", "The others stay signed in", "keyboard", Open::Add));
+                return rows;
+            }
+            Some(Over::Add) | None => {}
         }
-        if j.session.server.is_none() {
+        if j.addressing() {
             let mut rows = Vec::new();
             // The likeliest slip, one press away.
             if let Some(a) = j.error.as_ref().and_then(|_| api::usual_port(&j.typed_server)) {
@@ -704,7 +834,8 @@ impl Shell {
             rows.push(row("Use your phone", "A code to enter in Jellyfin there; nothing to type here", "phone", Open::Code));
         }
         rows.push(row("Type a user name and password", "", "keyboard", Open::Name));
-        rows.push(row("Change server", "", "ethernet", Open::ChangeServer));
+        rows.push(row("Servers", "Use another one, or add one", "ethernet", Open::Servers));
+        rows.push(row("Remove this server", "", "info", Open::Remove));
         rows
     }
 
@@ -713,11 +844,15 @@ impl Shell {
         let j = &self.jellyfin;
         let row = |l: &str, v: &str, icon| Row { label: l.into(), value: v.into(), icon, ..Default::default() };
         match j.place() {
-            Place::Setup | Place::Code => self.jf_setup_rows(),
+            Place::Setup | Place::Over => self.jf_setup_rows(),
             Place::Library => {
                 let user = j.session.user.as_ref().map(|u| u.name.as_str()).unwrap_or_default();
                 let server = j.session.server.as_ref().map(|s| s.name.as_str()).unwrap_or_default();
-                vec![row("Sign out", user, "accessibility"), row("Change server", server, "ethernet")]
+                vec![
+                    row("Servers", server, "ethernet"),
+                    row("Sign out", user, "accessibility"),
+                    row("Remove this server", "", "info"),
+                ]
             }
             Place::Page => {
                 let Some(p) = j.pages.last() else { return vec![] };
@@ -774,16 +909,17 @@ impl Shell {
                 }
                 self.jf_load_section();
             }
-            E::Parent if self.jellyfin.code.is_some() => self.jf_close_code(),
+            E::Parent if !self.jellyfin.over.is_empty() => self.jf_close_over(),
             E::Parent => {
                 self.jellyfin.pages.pop();
                 self.jellyfin.scroll = 0.0;
             }
             E::Open(i) => match self.jellyfin.place() {
-                Place::Setup | Place::Code => self.jf_setup_open(i),
+                Place::Setup | Place::Over => self.jf_setup_open(i),
                 Place::Library if self.nav.jellyfin.section == SECTION_ACCOUNT => match i {
-                    0 => self.jf_sign_out(),
-                    _ => self.jf_change_server(),
+                    0 => self.jf_open_over(Over::Servers),
+                    1 => self.nav.ask(DialogKind::JellyfinSignOut),
+                    _ => self.nav.ask(DialogKind::JellyfinRemove),
                 },
                 Place::Library => {
                     let item = self.jellyfin.libraries.get(self.nav.jellyfin.section).and_then(|l| l.items.get(i)).cloned();
@@ -808,8 +944,20 @@ impl Shell {
             Open::User(u) => self.jf_sign_in(u.name, String::new()),
             Open::Code => self.jf_code(),
             Open::Name => self.jf_type(KeyboardFor::JellyfinUser, self.jellyfin.typed_user.clone()),
-            Open::ChangeServer => self.jf_change_server(),
-            Open::CancelCode => self.jf_close_code(),
+            Open::Servers => self.jf_open_over(Over::Servers),
+            Open::Add => self.jf_open_over(Over::Add),
+            Open::Remove => self.nav.ask(DialogKind::JellyfinRemove),
+            Open::Switch(i) => {
+                if let Some(a) = self.jellyfin.session.others.get(i) {
+                    let server = a.server.clone();
+                    log::info!("jellyfin: server {} at {}", server.name, server.url);
+                    self.jf_use(server);
+                }
+            }
+            Open::Close => {
+                self.jf_close_over();
+                self.nav.jellyfin.pop();
+            }
         }
     }
 
@@ -1013,7 +1161,7 @@ impl Shell {
         let place = self.jellyfin.place();
         let section = self.nav.jellyfin.section;
         let grid = place == Place::Library && section != SECTION_ACCOUNT;
-        let top = LIST_TOP[place as usize];
+        let top = if self.jellyfin.code().is_some() { CODE_LIST_TOP } else { LIST_TOP[place as usize] };
         ui.set_jf_place(place as i32);
         ui.set_jf_section(section as i32);
         ui.set_jf_in_content(self.nav.jellyfin.in_content);
@@ -1021,8 +1169,16 @@ impl Shell {
         let (mut title, mut info, mut overview, mut empty) = (String::new(), String::new(), String::new(), String::new());
         let j = &self.jellyfin;
         match place {
-            Place::Setup => {
-                match &j.session.server {
+            Place::Over if j.code().is_some() => {
+                title = "Enter this code on your phone".into();
+                info = "Open Jellyfin there, signed in. In your profile, choose Quick Connect and enter the code. This screen then goes on by itself.".into();
+            }
+            Place::Over if matches!(j.over.last(), Some(Over::Servers)) => {
+                title = "Your servers".into();
+                info = "Choose the one to watch from. Each stays signed in.".into();
+            }
+            Place::Setup | Place::Over => {
+                match j.session.server.as_ref().filter(|_| !j.addressing()) {
                     None => {
                         title = "Connect to your server".into();
                         info = "Enter the address you open in a browser to use Jellyfin.".into();
@@ -1035,14 +1191,10 @@ impl Shell {
                 }
                 empty = match (&j.error, j.busy) {
                     (Some(e), _) => e.clone(),
-                    (None, true) if j.session.server.is_none() => format!("Connecting to {}…", j.typed_server),
+                    (None, true) if j.addressing() => format!("Connecting to {}…", j.typed_server),
                     (None, true) => "Connecting…".into(),
                     _ => String::new(),
                 };
-            }
-            Place::Code => {
-                title = "Enter this code on your phone".into();
-                info = "Open Jellyfin there, signed in. In your profile, choose Quick Connect and enter the code. This screen then goes on by itself.".into();
             }
             Place::Library => {
                 title = SECTIONS[section].into();
@@ -1076,9 +1228,13 @@ impl Shell {
         ui.set_jf_info(info.into());
         ui.set_jf_overview(overview.into());
         ui.set_jf_empty(empty.into());
-        ui.set_jf_error(place == Place::Setup && self.jellyfin.error.is_some());
-        ui.set_jf_step(if self.jellyfin.session.server.is_none() { 1 } else { 2 });
-        ui.set_jf_code(self.jellyfin.code.as_ref().map(|c| c.text.as_str()).unwrap_or_default().into());
+        ui.set_jf_error(matches!(place, Place::Setup | Place::Over) && self.jellyfin.error.is_some());
+        ui.set_jf_step(match self.jellyfin.over.last() {
+            Some(Over::Servers) => 0,
+            _ if self.jellyfin.addressing() => 1,
+            _ => 2,
+        });
+        ui.set_jf_code(self.jellyfin.code().map(|c| c.text.as_str()).unwrap_or_default().into());
 
         if place == Place::Page {
             // A season without a poster shows its show's.
@@ -1123,7 +1279,7 @@ impl Shell {
         }
         let rows = self.jf_rows();
         let focus = if place == Place::Library { self.nav.jellyfin.item } else { self.nav.jellyfin.row };
-        let pitch = if matches!(place, Place::Setup | Place::Code) { SETUP_ROW } else { ROW };
+        let pitch = if matches!(place, Place::Setup | Place::Over) { SETUP_ROW } else { ROW };
         let scroll = self.jf_scroll(focus, rows.len(), pitch, top);
         let first = ((scroll / pitch) as usize).saturating_sub(1);
         let count = ((1080.0 - top) / pitch).ceil() as usize + 3;

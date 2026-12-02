@@ -350,6 +350,7 @@ fn icon(name: &str, ui: &AppWindow) -> SharedString {
         "film" => i.get_film(),
         "jellyfin" => i.get_jellyfin(),
         "phone" => i.get_phone(),
+        "check" => i.get_check(),
         "chevron-left" => i.get_chevron_left(),
         "play" => i.get_play(),
         "restart" => i.get_restart(),
@@ -755,6 +756,7 @@ impl Shell {
             Effect::Mute => self.mute_key(),
             Effect::Files(tvos_app_files::Effect::Open(i)) => self.files_open(i),
             Effect::Jellyfin(e) => self.jf_effect(e),
+            Effect::Confirmed(k) => self.jf_confirmed(k),
             Effect::Choose(i) => self.choose(i),
             Effect::KeyPress(r, c) => {
                 let rows = self.keyboard.rows();
@@ -807,6 +809,10 @@ impl Shell {
                     opt("Cancel".into(), false),
                 ],
             ),
+            DialogKind::JellyfinSignOut | DialogKind::JellyfinRemove => {
+                let (title, body, yes) = self.jf_question(kind);
+                (title, body, vec![opt("Cancel".into(), false), opt(yes.into(), true)])
+            }
             DialogKind::ConfirmMode => {
                 let Some(c) = &self.mode_confirm else { return (String::new(), String::new(), vec![]) };
                 let left = c.deadline.saturating_duration_since(Instant::now()).as_secs_f32().ceil() as u32;

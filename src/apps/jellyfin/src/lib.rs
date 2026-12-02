@@ -36,8 +36,9 @@ pub enum Place {
     Library,
     /// A film, a show's seasons or a season's episodes, over the library.
     Page,
-    /// Over the setup: a code to enter on another device.
-    Code,
+    /// A list over any of these, closed with Back: the servers, the address
+    /// of one to add, a code to enter on another device.
+    Over,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -76,6 +77,11 @@ impl Jellyfin {
     pub fn push(&mut self) {
         self.rows.push(self.row);
         self.row = 0;
+    }
+
+    /// A page closed without Back: the row it was opened from.
+    pub fn pop(&mut self) {
+        self.row = self.rows.pop().unwrap_or(0);
     }
 
     /// Back at the sections (signed in, or out).
@@ -168,7 +174,7 @@ impl App for Jellyfin {
             }
             Action::Ok if self.row < c.items => vec![Step::Do(Effect::Open(self.row))],
             Action::Back if c.place == Place::Setup => vec![Step::Exit],
-            Action::Back | Action::Left if matches!(c.place, Place::Page | Place::Code) => {
+            Action::Back | Action::Left if matches!(c.place, Place::Page | Place::Over) => {
                 self.row = self.rows.pop().unwrap_or(0);
                 vec![Step::Do(Effect::Parent)]
             }
@@ -214,7 +220,7 @@ mod tests {
     fn back_from_the_code_returns_to_the_setup_row() {
         let mut j = Jellyfin { row: 1, ..Default::default() };
         j.push();
-        assert_eq!(j.handle(Action::Back, &at(Place::Code, 1)), vec![Step::Do(Effect::Parent)]);
+        assert_eq!(j.handle(Action::Back, &at(Place::Over, 1)), vec![Step::Do(Effect::Parent)]);
         assert_eq!(j.row, 1);
     }
 

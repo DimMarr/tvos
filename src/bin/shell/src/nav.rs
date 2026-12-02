@@ -82,7 +82,15 @@ pub enum DialogKind {
     Power,
     /// "Keep this refresh rate?" after switching; reverts on its own.
     ConfirmMode,
+    /// Jellyfin: "Sign out?", "Remove this server?".
+    JellyfinSignOut,
+    JellyfinRemove,
 }
+
+/// Buttons of a question about something that can't be undone: the safe one
+/// first, and focused.
+pub const ASK_CANCEL: usize = 0;
+pub const ASK_YES: usize = 1;
 
 /// Confirm dialog buttons. "Go back" is focused first: if the TV shows
 /// nothing at the new rate, pressing OK blindly still gets the picture back.
@@ -139,6 +147,8 @@ pub enum Effect {
     Files(tvos_app_files::Effect),
     /// What Jellyfin asks for (an item opened, a page closed).
     Jellyfin(tvos_app_jellyfin::Effect),
+    /// Yes to the question asked.
+    Confirmed(DialogKind),
     /// OK on the Audio output tile: open its list of devices.
     QuickAudioOpen,
     /// Option `i` chosen in the quick settings' audio output list.
@@ -357,6 +367,10 @@ impl Nav {
         self.quick_audio = Some(focus);
     }
 
+    pub fn ask(&mut self, kind: DialogKind) {
+        self.dialog = Some(Dialog { kind, focus: ASK_CANCEL });
+    }
+
     pub fn open_power_dialog(&mut self) {
         self.dialog = Some(Dialog { kind: DialogKind::Power, focus: POWER_SLEEP });
     }
@@ -498,7 +512,7 @@ impl Nav {
     fn handle_dialog(&mut self, mut d: Dialog, action: Action) -> Vec<Effect> {
         let len = match d.kind {
             DialogKind::Power => POWER_COUNT,
-            DialogKind::ConfirmMode => 2,
+            DialogKind::ConfirmMode | DialogKind::JellyfinSignOut | DialogKind::JellyfinRemove => 2,
         };
         match action {
             Action::Up | Action::Down => {
@@ -522,6 +536,13 @@ impl Nav {
             Action::Ok if d.kind == DialogKind::ConfirmMode => {
                 self.dialog = None;
                 vec![Effect::ConfirmMode(d.focus == CONFIRM_KEEP)]
+            }
+            Action::Ok if matches!(d.kind, DialogKind::JellyfinSignOut | DialogKind::JellyfinRemove) => {
+                self.dialog = None;
+                match d.focus {
+                    ASK_YES => vec![Effect::Confirmed(d.kind)],
+                    _ => vec![Effect::Moved],
+                }
             }
             Action::Ok => {
                 self.dialog = None;
@@ -1095,6 +1116,20 @@ mod tests {
         n.open_choice(0);
         n.handle(Action::Back, &c);
         assert_eq!(n.screen, Screen::Settings);
+    }
+
+    #[test]
+    fn a_question_is_answered_no_unless_yes_is_chosen() {
+        let c = counts();
+        let mut n = booted();
+        for no in [Action::Ok, Action::Back] {
+            n.ask(DialogKind::JellyfinSignOut);
+            assert_eq!(n.handle(no, &c), vec![Effect::Moved]);
+            assert!(n.dialog.is_none());
+        }
+        n.ask(DialogKind::JellyfinSignOut);
+        n.handle(Action::Down, &c);
+        assert_eq!(n.handle(Action::Ok, &c), vec![Effect::Confirmed(DialogKind::JellyfinSignOut)]);
     }
 
     #[test]
