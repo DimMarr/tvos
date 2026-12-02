@@ -11,7 +11,7 @@ pub const MANIFEST: Manifest = Manifest {
     id: "tvos.jellyfin",
     name: "Jellyfin",
     summary: "Plays films and shows from your Jellyfin server.",
-    icon: Icon::Film,
+    icon: Icon::Jellyfin,
     color: 0x6B4FC8,
     origin: Origin::System,
     version: env!("CARGO_PKG_VERSION"),
@@ -36,6 +36,8 @@ pub enum Place {
     Library,
     /// A film, a show's seasons or a season's episodes, over the library.
     Page,
+    /// Over the setup: a code to enter on another device.
+    Code,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -51,7 +53,7 @@ pub enum Effect {
     Open(usize),
     /// Another section has the focus: show it.
     Section(usize),
-    /// Back on a page: close it.
+    /// Back on a page or the code: close it.
     Parent,
 }
 
@@ -166,7 +168,7 @@ impl App for Jellyfin {
             }
             Action::Ok if self.row < c.items => vec![Step::Do(Effect::Open(self.row))],
             Action::Back if c.place == Place::Setup => vec![Step::Exit],
-            Action::Back | Action::Left if c.place == Place::Page => {
+            Action::Back | Action::Left if matches!(c.place, Place::Page | Place::Code) => {
                 self.row = self.rows.pop().unwrap_or(0);
                 vec![Step::Do(Effect::Parent)]
             }
@@ -206,6 +208,14 @@ mod tests {
         assert!(j.handle(Action::Down, &c).is_empty(), "no wrap");
         assert_eq!(j.handle(Action::Ok, &c), vec![Step::Do(Effect::Open(1))]);
         assert_eq!(j.handle(Action::Back, &c), vec![Step::Exit]);
+    }
+
+    #[test]
+    fn back_from_the_code_returns_to_the_setup_row() {
+        let mut j = Jellyfin { row: 1, ..Default::default() };
+        j.push();
+        assert_eq!(j.handle(Action::Back, &at(Place::Code, 1)), vec![Step::Do(Effect::Parent)]);
+        assert_eq!(j.row, 1);
     }
 
     #[test]

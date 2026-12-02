@@ -32,7 +32,7 @@ pub fn icon_name(i: tvos_app::Icon) -> &'static str {
     match i {
         tvos_app::Icon::Folder => "folder",
         tvos_app::Icon::Gear => "gear",
-        tvos_app::Icon::Film => "film",
+        tvos_app::Icon::Jellyfin => "jellyfin",
     }
 }
 

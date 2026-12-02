@@ -312,6 +312,20 @@ fn on_ui(f: impl FnOnce(&mut Shell) + Send + 'static) {
     });
 }
 
+/// A picture built into the shell.
+fn picture(data: &[u8]) -> slint::Image {
+    match image::load_from_memory(data) {
+        Ok(i) => {
+            let i = i.into_rgba8();
+            slint::Image::from_rgba8(slint::SharedPixelBuffer::clone_from_slice(i.as_raw(), i.width(), i.height()))
+        }
+        Err(e) => {
+            log::error!("a built-in picture is damaged: {e}");
+            slint::Image::default()
+        }
+    }
+}
+
 fn icon(name: &str, ui: &AppWindow) -> SharedString {
     let i = ui.global::<crate::Icons>();
     match name {
@@ -334,6 +348,9 @@ fn icon(name: &str, ui: &AppWindow) -> SharedString {
         "search" => i.get_search(),
         "grid" => i.get_grid(),
         "film" => i.get_film(),
+        "jellyfin" => i.get_jellyfin(),
+        "phone" => i.get_phone(),
+        "chevron-left" => i.get_chevron_left(),
         "play" => i.get_play(),
         "restart" => i.get_restart(),
         _ => SharedString::new(),
@@ -436,10 +453,19 @@ impl Shell {
             .iter()
             .map(|a| {
                 let m = a.manifest();
-                AppEntry { name: m.name.into(), color: data::rgb(m.color), icon: icon(apps::icon_name(m.icon), ui), mono: apps::mono(m).into() }
+                let art = (m.id == tvos_app_jellyfin::MANIFEST.id).then(|| picture(include_bytes!("../../../../../assets/apps/jellyfin-tile.png")));
+                AppEntry {
+                    name: m.name.into(),
+                    color: data::rgb(m.color),
+                    icon: icon(apps::icon_name(m.icon), ui),
+                    mono: apps::mono(m).into(),
+                    has_art: art.is_some(),
+                    art: art.unwrap_or_default(),
+                }
             })
             .collect();
         let apps = ModelRc::new(VecModel::from(apps));
+        ui.set_jf_logo(picture(include_bytes!("../../../../../assets/apps/jellyfin.png")));
         ui.set_home_apps(apps.clone());
         ui.set_all_apps(apps);
         ui.set_player_info_rows(ModelRc::from(s.m_player_info.clone()));

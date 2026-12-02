@@ -23,7 +23,7 @@ src/         Rust workspace
   apps/      the system apps: files, settings, jellyfin
   ui/        .slint files: theme tokens, components, screens
 policy/      what the box supports, as data
-assets/      fonts (Inter, Space Grotesk; OFL)
+assets/      fonts (Inter, Space Grotesk; OFL), app art (CC BY-SA 4.0)
 docs/        architecture.md, decisions/
 tools/       configure.sh, kernel-config.sh, qemu-smoke.py, efi-boot-test.py,
              make-edid.py, make-test-drive.sh, flash.sh, dev configs

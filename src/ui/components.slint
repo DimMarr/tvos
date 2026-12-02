@@ -78,6 +78,8 @@ export component AppTile {
     in property <color> color;
     in property <string> icon;
     in property <string> mono;
+    in property <bool> has-art;
+    in property <image> art;
     in property <bool> focused;
     in property <float> grow-factor: 1.1;
     in property <bool> outline: false; // "All apps" style tile
@@ -97,7 +99,19 @@ export component AppTile {
         drop-shadow-blur: root.focused ? 40px : 0px;
         drop-shadow-color: root.focused ? #00000099 : transparent;
 
-        if root.icon != "" && !root.outline: Icon {
+        if root.has-art: Rectangle {
+            width: parent.width;
+            height: parent.height;
+            border-radius: Theme.radius-tile;
+            clip: true;
+            Image {
+                width: parent.width;
+                height: parent.height;
+                source: root.art;
+                image-fit: cover;
+            }
+        }
+        if root.icon != "" && !root.outline && !root.has-art: Icon {
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
             data: root.icon;

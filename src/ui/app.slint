@@ -146,6 +146,10 @@ export component AppWindow inherits Window {
     in property <bool> jf-has-poster;
     in property <image> jf-poster;
     in property <string> jf-empty;
+    in property <bool> jf-error;
+    in property <string> jf-code;
+    in property <int> jf-step;
+    in property <image> jf-logo;
 
     // The volume of an output that gets PCM only: the indicator a volume
     // key shows.
@@ -302,6 +306,10 @@ export component AppWindow inherits Window {
                 has-poster: root.jf-has-poster;
                 poster: root.jf-poster;
                 empty-text: root.jf-empty;
+                error: root.jf-error;
+                code: root.jf-code;
+                step: root.jf-step;
+                logo: root.jf-logo;
             }
         }
 

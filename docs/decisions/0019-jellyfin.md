@@ -32,6 +32,15 @@ films and shows with the system's player.
   password in the clear, so it takes a typed `http://`. HTTP is allowed,
   since most home servers have nothing else, and the sign-in page says
   "Not encrypted".
+- **Signing in** is two steps, with the next thing to do focused. Where the
+  server has Quick Connect on, "Use your phone" shows a code to enter there
+  (asked about every 2 s, for 10 minutes at most) and nothing is typed on
+  the TV; cancelled late, the session made for it is revoked. An address or
+  a name that failed is corrected, not typed again; a local one on another
+  port offers 8096. An address copied from a browser works as it is.
+- **The logo** is adapted from Jellyfin's (CC BY-SA 4.0, see
+  `assets/apps/README.md`). It fills the app's tile, which is art an app
+  may have instead of an icon on its colour.
 - **Resuming** uses the server's position. The box reports start, progress
   (every 10 s and on pause) and stop in order, from one thread. Until the
   player has reached the resume point, that point is what is reported, so

@@ -70,7 +70,7 @@ fn quick_settings_panel_slides_in() {
 #[test]
 fn jellyfin_asks_for_a_server_then_the_address() {
     let p = render("jellyfin", "boot right right ok");
-    assert_eq!(pixel(&p, 1200, 360), FOCUS, "the Server address row has the focus");
+    assert_eq!(pixel(&p, 1500, 440), FOCUS, "the server address row has the focus");
     let p = render("jellyfin-keyboard", "boot right right ok ok type:nas.local:8096");
     assert_ne!(pixel(&p, 1400, 885), GROUND, "the keyboard's last row");
 }
