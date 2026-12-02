@@ -27,8 +27,11 @@ films and shows with the system's player.
   (`jellyfin.json` on the data partition) is mode 0600 and holds the token,
   never the password. Signing out revokes it on the server.
 - **Addresses.** One typed without a scheme is tried with HTTPS first, then
-  HTTP (8096 when no port was given). HTTP is allowed, since most home
-  servers have nothing else, and the sign-in page says "Not encrypted".
+  HTTP (8096 when no port was given), but HTTP only for a host of the home
+  network: elsewhere, blocking HTTPS would be enough to be sent the
+  password in the clear, so it takes a typed `http://`. HTTP is allowed,
+  since most home servers have nothing else, and the sign-in page says
+  "Not encrypted".
 - **Resuming** uses the server's position. The box reports start, progress
   (every 10 s and on pause) and stop in order, from one thread. Until the
   player has reached the resume point, that point is what is reported, so
