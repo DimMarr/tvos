@@ -481,7 +481,7 @@ impl Shell {
         ui.set_jf_rows(ModelRc::from(s.jellyfin.m_rows.clone()));
         let sections: Vec<NavEntry> = tvos_app_jellyfin::SECTIONS
             .iter()
-            .zip(["film", "tv", "info"])
+            .zip(["search", "film", "tv", "info"])
             .map(|(l, i)| NavEntry { label: (*l).into(), icon: icon(i, ui) })
             .collect();
         ui.set_jf_sections(ModelRc::new(VecModel::from(sections)));

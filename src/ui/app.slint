@@ -135,6 +135,8 @@ export component AppWindow inherits Window {
     in property <[NavEntry]> jf-sections;
     in property <int> jf-section;
     in property <bool> jf-in-content;
+    in property <bool> jf-on-bar;
+    in property <string> jf-query;
     in property <int> jf-focus;
     in property <int> jf-first;
     in property <[PosterTile]> jf-tiles;
@@ -295,6 +297,8 @@ export component AppWindow inherits Window {
                 sections: root.jf-sections;
                 section: root.jf-section;
                 in-content: root.jf-in-content;
+                on-bar: root.jf-on-bar;
+                query: root.jf-query;
                 focus-index: root.jf-focus;
                 first: root.jf-first;
                 tiles: root.jf-tiles;

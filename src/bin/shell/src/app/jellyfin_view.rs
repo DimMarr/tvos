@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Condvar, Mutex};
 use tvos_app_jellyfin::api::{self, Api, Item, Items, Kind, PublicUser, Report, Server, Session, User};
-use tvos_app_jellyfin::{Place, COLUMNS, SECTIONS, SECTION_ACCOUNT, SECTION_FILMS, SECTION_SHOWS};
+use tvos_app_jellyfin::{Place, COLUMNS, SECTIONS, SECTION_ACCOUNT, SECTION_FILMS, SECTION_SEARCH, SECTION_SHOWS};
 use tvos_http::{Client, Error};
 
 /// Geometry of ui/jellyfin.slint: list rows and poster rows, and how much
@@ -20,6 +20,8 @@ use tvos_http::{Client, Error};
 const ROW: f32 = 96.0;
 const POSTER_ROW: f32 = 452.0;
 const LIST_TOP: [f32; 4] = [370.0, 170.0, 430.0, 370.0];
+/// Under the search bar.
+const SEARCH_LIST_TOP: f32 = 280.0;
 /// Under a code.
 const CODE_LIST_TOP: f32 = 700.0;
 const SETUP_ROW: f32 = 120.0;
@@ -158,7 +160,12 @@ pub(super) struct JellyfinView {
     users: Vec<PublicUser>,
     /// They couldn't be loaded.
     users_failed: bool,
-    libraries: [Library; 2],
+    /// What was searched, the films and the shows, as the sections are.
+    libraries: [Library; 3],
+    /// What is searched; empty before the first search.
+    query: String,
+    /// Counts the searches: answers to an older one are dropped.
+    searches: u64,
     pages: Vec<Page>,
     posters: HashMap<String, Option<slint::Image>>,
     /// Their ids, oldest used first.
@@ -193,6 +200,8 @@ impl JellyfinView {
             users: Vec::new(),
             users_failed: false,
             libraries: Default::default(),
+            query: String::new(),
+            searches: 0,
             pages: Vec::new(),
             posters: HashMap::new(),
             poster_order: VecDeque::new(),
@@ -253,6 +262,7 @@ impl JellyfinView {
         self.over.clear();
         self.attempt += 1;
         self.libraries = Default::default();
+        self.query.clear();
         self.pages.clear();
         self.posters.clear();
         self.poster_order.clear();
@@ -446,6 +456,7 @@ impl Shell {
         j.scroll = 0.0;
         // A fresh look at the server each time.
         j.libraries = Default::default();
+        j.query.clear();
         j.posters.retain(|_, p| p.is_some());
         let kept = &j.posters;
         j.poster_order.retain(|id| kept.contains_key(id));
@@ -476,6 +487,11 @@ impl Shell {
     /// nears the end of what is loaded.
     fn jf_load_section(&mut self) {
         let section = self.nav.jellyfin.section;
+        let query = (section == SECTION_SEARCH).then(|| self.jellyfin.query.clone());
+        if query.as_ref().is_some_and(String::is_empty) {
+            return;
+        }
+        let search = self.jellyfin.searches;
         let Some(l) = self.jellyfin.libraries.get_mut(section) else { return };
         let start = l.next.unwrap_or(0);
         if l.loading || l.error.is_some() || l.next.is_some_and(|n| n >= l.total) {
@@ -487,8 +503,14 @@ impl Shell {
         l.loading = true;
         let kind = if section == SECTION_SHOWS { Kind::Series } else { Kind::Movie };
         self.jf_ask(
-            move |api| api.library(kind, start),
+            move |api| match query {
+                Some(q) => api.search(&q, start),
+                None => api.library(kind, start),
+            },
             move |s, r| {
+                if section == SECTION_SEARCH && s.jellyfin.searches != search {
+                    return;
+                }
                 let l = &mut s.jellyfin.libraries[section];
                 l.loading = false;
                 match r {
@@ -497,6 +519,11 @@ impl Shell {
                         // An empty page ends the list whatever the total says.
                         l.total = if received == 0 { start } else { total };
                         l.items.extend(items);
+                        // The first results of a search: the focus goes to them.
+                        let found = section == SECTION_SEARCH && start == 0 && !l.items.is_empty();
+                        if found && s.nav.jellyfin.section == SECTION_SEARCH && s.nav.jellyfin.on_bar {
+                            (s.nav.jellyfin.on_bar, s.nav.jellyfin.item) = (false, 0);
+                        }
                     }
                     Err(e) => {
                         let why = explain(&e);
@@ -808,8 +835,19 @@ impl Shell {
                 self.jf_type(KeyboardFor::JellyfinPassword { user }, String::new());
             }
             KeyboardFor::JellyfinPassword { user } => self.jf_sign_in(user, text),
+            KeyboardFor::JellyfinSearch => self.jf_search(text.trim()),
             _ => {}
         }
+    }
+
+    fn jf_search(&mut self, query: &str) {
+        let j = &mut self.jellyfin;
+        j.query = query.to_string();
+        j.searches += 1;
+        j.libraries[SECTION_SEARCH] = Library::default();
+        j.scroll = 0.0;
+        self.nav.jellyfin.item = 0;
+        self.jf_load_section();
     }
 
     // ------------------------------------------------------------ rows ----
@@ -948,6 +986,7 @@ impl Shell {
                 }
                 self.jf_load_section();
             }
+            E::Search => self.jf_type(KeyboardFor::JellyfinSearch, self.jellyfin.query.clone()),
             E::Parent if !self.jellyfin.over.is_empty() => self.jf_close_over(),
             E::Parent => {
                 self.jellyfin.pages.pop();
@@ -1211,10 +1250,12 @@ impl Shell {
         let place = self.jellyfin.place();
         let section = self.nav.jellyfin.section;
         let grid = place == Place::Library && section != SECTION_ACCOUNT;
-        let top = if self.jellyfin.code().is_some() { CODE_LIST_TOP } else { LIST_TOP[place as usize] };
+        let top = if self.jellyfin.code().is_some() { CODE_LIST_TOP } else if grid && section == SECTION_SEARCH { SEARCH_LIST_TOP } else { LIST_TOP[place as usize] };
         ui.set_jf_place(place as i32);
         ui.set_jf_section(section as i32);
         ui.set_jf_in_content(self.nav.jellyfin.in_content);
+        ui.set_jf_on_bar(self.nav.jellyfin.on_bar);
+        ui.set_jf_query(self.jellyfin.query.as_str().into());
 
         let (mut title, mut info, mut overview, mut empty) = (String::new(), String::new(), String::new(), String::new());
         let j = &self.jellyfin;
@@ -1252,7 +1293,10 @@ impl Shell {
                     if l.items.is_empty() {
                         empty = match (&l.error, l.next) {
                             (Some(e), _) => e.clone(),
+                            _ if section == SECTION_SEARCH && j.query.is_empty() => "Find a film or a show by its name.".into(),
+                            (None, None) if section == SECTION_SEARCH => "Searching…".into(),
                             (None, None) => "Loading…".into(),
+                            _ if section == SECTION_SEARCH => format!("No film or show matches “{}”.", j.query),
                             _ if section == SECTION_FILMS => "This server has no films.".into(),
                             _ => "This server has no shows.".into(),
                         };
@@ -1307,6 +1351,11 @@ impl Shell {
                 .map(|i| {
                     let poster = self.jf_poster(i);
                     let subtitle = match (i.kind, i.unplayed()) {
+                        // Films and shows together: which one it is.
+                        (k, _) if section == SECTION_SEARCH => {
+                            let what = if k == Kind::Series { "Show" } else { "Film" };
+                            i.production_year.map(|y| format!("{what} · {y}")).unwrap_or_else(|| what.into())
+                        }
                         (Kind::Series, Some(n)) if n > 0 => plural(n, "episode"),
                         _ => i.production_year.map(|y| y.to_string()).unwrap_or_default(),
                     };

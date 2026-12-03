@@ -18,10 +18,11 @@ pub const MANIFEST: Manifest = Manifest {
 };
 
 /// The library's sections, in the left pane's order.
-pub const SECTIONS: [&str; 3] = ["Films", "Shows", "Account"];
-pub const SECTION_FILMS: usize = 0;
-pub const SECTION_SHOWS: usize = 1;
-pub const SECTION_ACCOUNT: usize = 2;
+pub const SECTIONS: [&str; 4] = ["Search", "Films", "Shows", "Account"];
+pub const SECTION_SEARCH: usize = 0;
+pub const SECTION_FILMS: usize = 1;
+pub const SECTION_SHOWS: usize = 2;
+pub const SECTION_ACCOUNT: usize = 3;
 
 /// Posters per row in the library.
 pub const COLUMNS: usize = 5;
@@ -54,22 +55,33 @@ pub enum Effect {
     Open(usize),
     /// Another section has the focus: show it.
     Section(usize),
+    /// OK on the search bar: type what to look for.
+    Search,
     /// Back on a page or the code: close it.
     Parent,
 }
 
 /// Focus in Jellyfin.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Jellyfin {
     pub section: usize,
     /// Focus is in the section's content (else on the sections).
     pub in_content: bool,
+    /// There, on the search bar above the posters.
+    pub on_bar: bool,
     /// Poster or row focused in the section.
     pub item: usize,
     /// Row focused in the setup list or on the page.
     pub row: usize,
     /// Rows to come back to, one per page below.
     rows: Vec<usize>,
+}
+
+/// On the films: searching is a choice, not where one starts.
+impl Default for Jellyfin {
+    fn default() -> Self {
+        Self { section: SECTION_FILMS, in_content: false, on_bar: false, item: 0, row: 0, rows: Vec::new() }
+    }
 }
 
 impl Jellyfin {
@@ -108,6 +120,11 @@ impl Jellyfin {
                         None => vec![],
                     }
                 }
+                Action::Right | Action::Ok if self.section == SECTION_SEARCH => {
+                    (self.in_content, self.on_bar) = (true, true);
+                    // OK goes straight to typing.
+                    if action == Action::Ok { vec![Step::Do(Effect::Search)] } else { moved }
+                }
                 Action::Right | Action::Ok if n > 0 => {
                     self.in_content = true;
                     moved
@@ -116,7 +133,25 @@ impl Jellyfin {
                 _ => vec![],
             };
         }
+        if self.on_bar {
+            return match action {
+                Action::Ok => vec![Step::Do(Effect::Search)],
+                Action::Back | Action::Left => {
+                    (self.in_content, self.on_bar) = (false, false);
+                    moved
+                }
+                Action::Down if n > 0 => {
+                    (self.on_bar, self.item) = (false, 0);
+                    moved
+                }
+                _ => vec![],
+            };
+        }
         let (i, columns) = (self.item, self.columns());
+        if action == Action::Up && self.section == SECTION_SEARCH && i < columns {
+            self.on_bar = true;
+            return moved;
+        }
         let next = match action {
             Action::Back => {
                 self.in_content = false;
@@ -153,6 +188,7 @@ impl App for Jellyfin {
     /// On the sections, the one last open.
     fn launch(&mut self) {
         self.in_content = false;
+        self.on_bar = false;
         self.row = 0;
         self.rows.clear();
     }
@@ -187,7 +223,13 @@ impl App for Jellyfin {
         match c.place {
             Place::Library => {
                 self.item = self.item.min(c.items.saturating_sub(1));
-                self.in_content &= c.items > 0;
+                if self.section != SECTION_SEARCH {
+                    self.on_bar = false;
+                } else if c.items == 0 {
+                    // Nothing found: the bar keeps the focus.
+                    self.on_bar = self.in_content;
+                }
+                self.in_content &= c.items > 0 || self.on_bar;
             }
             // A page still loading has no rows: the focus to come back to
             // must survive that, so it is only kept within a filled list.
@@ -245,6 +287,30 @@ mod tests {
         j.handle(Action::Left, &c);
         assert!(!j.in_content, "left of the first column: the sections");
         assert_eq!(j.handle(Action::Back, &c), vec![Step::Exit]);
+    }
+
+    #[test]
+    fn the_search_bar_is_above_the_results() {
+        let (none, some) = (at(Place::Library, 0), at(Place::Library, 7));
+        let mut j = Jellyfin::default();
+        assert_eq!(j.handle(Action::Up, &none), vec![Step::Do(Effect::Section(SECTION_SEARCH))]);
+        assert_eq!(j.handle(Action::Ok, &none), vec![Step::Do(Effect::Search)]);
+        j.clamp(&none);
+        assert!(j.in_content && j.on_bar, "nothing found yet: still on the bar");
+        assert!(j.handle(Action::Down, &none).is_empty());
+        j.handle(Action::Down, &some);
+        assert!(!j.on_bar);
+        j.handle(Action::Down, &some);
+        assert_eq!(j.item, 5);
+        j.handle(Action::Up, &some);
+        j.handle(Action::Up, &some);
+        assert!(j.on_bar, "above the first row");
+        assert_eq!(j.handle(Action::Ok, &some), vec![Step::Do(Effect::Search)]);
+        j.handle(Action::Back, &some);
+        assert!(!j.in_content && !j.on_bar, "back on the sections");
+        let mut j = Jellyfin { section: SECTION_SEARCH, in_content: true, item: 3, ..Default::default() };
+        j.clamp(&none);
+        assert!(j.in_content && j.on_bar, "the results went away");
     }
 
     #[test]

@@ -12,6 +12,8 @@ pub(super) enum KeyboardFor {
     JellyfinServer,
     JellyfinUser,
     JellyfinPassword { user: String },
+    /// Jellyfin: the name of a film or a show to find.
+    JellyfinSearch,
 }
 
 impl KeyboardFor {
@@ -26,7 +28,7 @@ impl KeyboardFor {
             KeyboardFor::WifiPassword { .. } => keyboard::MIN_PASSPHRASE,
             // A Jellyfin user may have no password.
             KeyboardFor::AudioName { .. } | KeyboardFor::JellyfinPassword { .. } => 0,
-            KeyboardFor::JellyfinServer | KeyboardFor::JellyfinUser => 1,
+            KeyboardFor::JellyfinServer | KeyboardFor::JellyfinUser | KeyboardFor::JellyfinSearch => 1,
         }
     }
 
@@ -37,6 +39,7 @@ impl KeyboardFor {
             KeyboardFor::JellyfinServer => "Connect",
             KeyboardFor::JellyfinUser => "Next",
             KeyboardFor::JellyfinPassword { .. } => "Sign in",
+            KeyboardFor::JellyfinSearch => "Search",
         }
     }
 }
@@ -79,7 +82,10 @@ impl KeyboardView {
         match self.purpose {
             KeyboardFor::WifiPassword { .. } => keyboard::MAX_PASSPHRASE,
             KeyboardFor::AudioName { .. } => MAX_NAME,
-            KeyboardFor::JellyfinServer | KeyboardFor::JellyfinUser | KeyboardFor::JellyfinPassword { .. } => MAX_JELLYFIN,
+            KeyboardFor::JellyfinServer
+            | KeyboardFor::JellyfinUser
+            | KeyboardFor::JellyfinPassword { .. }
+            | KeyboardFor::JellyfinSearch => MAX_JELLYFIN,
         }
     }
 }
@@ -129,6 +135,7 @@ impl Shell {
             KeyboardFor::JellyfinServer => ("Server address".to_string(), "of your Jellyfin server".to_string()),
             KeyboardFor::JellyfinUser => ("User name".to_string(), "on your Jellyfin server".to_string()),
             KeyboardFor::JellyfinPassword { user } => ("Password".to_string(), format!("for {user}")),
+            KeyboardFor::JellyfinSearch => ("Search".to_string(), "in films and shows".to_string()),
         };
         ui.set_kb_title(title.into());
         ui.set_kb_subtitle(subtitle.into());
@@ -139,7 +146,7 @@ impl Shell {
             (None, KeyboardFor::AudioName { reported, .. }) if n == 0 => (format!("Empty: called {reported} again"), false),
             (None, KeyboardFor::AudioName { .. }) => (format!("{n} of {MAX_NAME} characters"), false),
             (None, KeyboardFor::JellyfinServer) if n == 0 => ("Like 192.168.1.20:8096 or jellyfin.example.com".into(), false),
-            (None, KeyboardFor::JellyfinUser) if n == 0 => (String::new(), false),
+            (None, KeyboardFor::JellyfinUser | KeyboardFor::JellyfinSearch) if n == 0 => (String::new(), false),
             (None, KeyboardFor::JellyfinPassword { .. }) if n == 0 => ("Leave empty if there is none".into(), false),
             (None, _) if n == 0 => (format!("At least {} characters", keyboard::MIN_PASSPHRASE), false),
             (None, _) => (format!("{n} characters"), false),
@@ -240,10 +247,14 @@ impl Shell {
             Key::Done
                 if matches!(
                     kb.purpose,
-                    KeyboardFor::JellyfinServer | KeyboardFor::JellyfinUser | KeyboardFor::JellyfinPassword { .. }
+                    KeyboardFor::JellyfinServer
+                        | KeyboardFor::JellyfinUser
+                        | KeyboardFor::JellyfinPassword { .. }
+                        | KeyboardFor::JellyfinSearch
                 ) =>
             {
-                if kb.text.chars().count() >= kb.purpose.min_len() {
+                let blank = kb.purpose == KeyboardFor::JellyfinSearch && kb.text.trim().is_empty();
+                if !blank && kb.text.chars().count() >= kb.purpose.min_len() {
                     let KeyboardView { purpose, text, .. } = std::mem::take(&mut self.keyboard);
                     self.nav.close_keyboard();
                     self.jf_typed(purpose, text);
