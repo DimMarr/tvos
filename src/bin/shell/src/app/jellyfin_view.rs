@@ -515,6 +515,10 @@ impl Shell {
                 l.loading = false;
                 match r {
                     Ok(Items { items, received, total }) => {
+                        if section == SECTION_SEARCH && start == 0 {
+                            // How many, never what was typed.
+                            log::info!("jellyfin: search: {} found", items.len());
+                        }
                         l.next = Some(start + received);
                         // An empty page ends the list whatever the total says.
                         l.total = if received == 0 { start } else { total };
