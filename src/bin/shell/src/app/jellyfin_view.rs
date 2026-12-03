@@ -130,6 +130,8 @@ struct Row {
 enum Open {
     #[default]
     Nothing,
+    /// Ask the server for its users again.
+    Retry,
     Address,
     Connect(String),
     User(PublicUser),
@@ -375,7 +377,12 @@ fn teller() -> Sender<Told> {
             if t.what == Report::Stopped {
                 // Its place, as the server has it now.
                 if let Ok(item) = t.api.item(&t.id) {
-                    on_ui(move |s| s.jf_item_changed(item));
+                    on_ui(move |s| {
+                        // Ids of another server may be the same.
+                        if s.jellyfin.api().is_some_and(|a| a.same_session(&t.api)) {
+                            s.jf_item_changed(item);
+                        }
+                    });
                 }
             }
         }
@@ -486,15 +493,26 @@ impl Shell {
                         l.total = if received == 0 { start } else { total };
                         l.items.extend(items);
                     }
-                    Err(e) => l.error = Some(explain(&e)),
+                    Err(e) => {
+                        let why = explain(&e);
+                        l.error = Some(why.clone());
+                        // The list itself has no room to say so.
+                        if !l.items.is_empty() {
+                            s.toast(&why, 1);
+                        }
+                    }
                 }
             },
         );
     }
 
-    /// After every action: load what focus is getting close to.
+    /// After every action: load what focus is getting close to, again if it
+    /// failed.
     pub(super) fn jf_reconcile(&mut self) {
         if self.nav.screen == Screen::Jellyfin && self.jellyfin.place() == Place::Library {
+            if let Some(l) = self.jellyfin.libraries.get_mut(self.nav.jellyfin.section) {
+                l.error = None;
+            }
             self.jf_load_section();
         }
     }
@@ -704,9 +722,15 @@ impl Shell {
         self.jellyfin.busy = true;
         self.jellyfin.error = None;
         let user = name.clone();
-        self.jf_ask(
-            move |api| api.sign_in(&name, &password),
-            move |s, r| {
+        let Some(api) = self.jellyfin.api() else { return };
+        let epoch = self.jellyfin.epoch;
+        std::thread::spawn(move || {
+            let r = api.sign_in(&name, &password);
+            on_ui(move |s| {
+                // Nobody waits for it any more: the session made for it goes.
+                if s.jellyfin.epoch != epoch {
+                    return s.jf_drop_session(api, r.ok());
+                }
                 s.jellyfin.busy = false;
                 match r {
                     Ok(u) => s.jf_signed_in(u),
@@ -718,8 +742,11 @@ impl Shell {
                     Err(Error::Status(401)) => s.jellyfin.error = Some("Wrong user name or password.".into()),
                     Err(e) => s.jellyfin.error = Some(explain(&e)),
                 }
-            },
-        );
+                s.fill_cache();
+                let c = s.counts();
+                s.nav.clamp(&c);
+            });
+        });
     }
 
     fn jf_signed_in(&mut self, user: User) {
@@ -825,11 +852,15 @@ impl Shell {
             });
             return rows;
         }
-        let mut rows: Vec<Row> = j
-            .users
-            .iter()
-            .map(|u| row(&u.name, if u.has_password { "" } else { "No password" }, "accessibility", Open::User(u.clone())))
-            .collect();
+        let mut rows = Vec::new();
+        if j.error.is_some() && j.users.is_empty() {
+            rows.push(row("Try again", "", "restart", Open::Retry));
+        }
+        rows.extend(
+            j.users
+                .iter()
+                .map(|u| row(&u.name, if u.has_password { "" } else { "No password" }, "accessibility", Open::User(u.clone()))),
+        );
         if j.codes {
             rows.push(row("Use your phone", "A code to enter in Jellyfin there; nothing to type here", "phone", Open::Code));
         }
@@ -938,6 +969,7 @@ impl Shell {
         }
         match self.jf_setup_rows().get(i).map(|r| r.open.clone()).unwrap_or_default() {
             Open::Nothing => {}
+            Open::Retry => self.jf_load_users(),
             Open::Address => self.jf_type(KeyboardFor::JellyfinServer, self.jellyfin.typed_server.clone()),
             Open::Connect(a) => self.jf_connect(&a),
             Open::User(u) if u.has_password => self.jf_type(KeyboardFor::JellyfinPassword { user: u.name }, String::new()),
