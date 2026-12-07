@@ -24,6 +24,8 @@ pub const APP_SURFACE_FD: i32 = 4;
 
 // ------------------------------------------------------------ app → shell
 
+// `Play` is large, and rare: boxing it would change what apps write.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum AppRequest {
@@ -112,6 +114,64 @@ pub struct PlayRequest {
     /// button and its progress bar is one piece.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub chapters: Vec<Chapter>,
+    /// Subtitle files that go with the title, offered in the player's
+    /// Subtitles panel after the file's own tracks.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub subtitles: Vec<PlaySubtitle>,
+    /// The title's intro, recap, credits...: while one plays the player
+    /// offers to skip it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub segments: Vec<PlaySegment>,
+}
+
+/// A subtitle file for the player: SRT, ASS or WebVTT. Fetched with the
+/// request's `headers` when it is http(s), read whole when the title opens.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct PlaySubtitle {
+    /// A path, a `file://` URI or an `http(s)` URL.
+    pub url: String,
+    /// An ISO 639 code ("eng", "fr"); empty: unknown.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub language: String,
+    /// Its name in the Subtitles panel ("SDH", "Signs").
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub title: String,
+    /// Only the foreign-language parts: shown by itself, like a file's own
+    /// forced track, when it is in the language of the sound.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub forced: bool,
+    /// Shown from the start.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub default: bool,
+    /// What it is when the URL doesn't say: "srt", "ass", "webvtt" (an
+    /// FFmpeg demuxer name).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub format: Option<String>,
+}
+
+/// A part of the title the viewer may want to skip.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlaySegment {
+    pub kind: SegmentKind,
+    /// Where it starts and ends, in ms from the beginning.
+    pub start_ms: u64,
+    pub end_ms: u64,
+}
+
+/// What a segment is: its Skip button says so.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SegmentKind {
+    /// "Skip intro".
+    Intro,
+    /// "Skip recap".
+    Recap,
+    /// "Skip preview".
+    Preview,
+    /// The end credits: "Skip credits".
+    Outro,
+    /// "Skip ad".
+    Commercial,
 }
 
 /// What a title is, as the player's About panel shows it (decision 0026).
@@ -597,6 +657,18 @@ mod tests {
                         start_ms: 15_000,
                     },
                 ],
+                subtitles: vec![PlaySubtitle {
+                    url: "https://nas/Videos/1/1/Subtitles/3/Stream.srt".into(),
+                    language: "fre".into(),
+                    forced: true,
+                    format: Some("srt".into()),
+                    ..Default::default()
+                }],
+                segments: vec![PlaySegment {
+                    kind: SegmentKind::Intro,
+                    start_ms: 5_000,
+                    end_ms: 65_000,
+                }],
                 ..Default::default()
             }),
             AppRequest::TextInput(TextRequest {
@@ -661,6 +733,11 @@ mod tests {
         // Written before `headers` and `layout` existed.
         let p: PlayRequest = serde_json::from_str(r#"{"url":"file:///a","title":"A"}"#).unwrap();
         assert!(p.headers.is_empty() && p.about.is_none() && p.chapters.is_empty());
+        assert!(p.subtitles.is_empty() && p.segments.is_empty());
+        assert!(!serde_json::to_string(&p).unwrap().contains("segments"));
+        let s: PlaySegment =
+            serde_json::from_str(r#"{"kind":"outro","start_ms":1,"end_ms":2}"#).unwrap();
+        assert_eq!(s.kind, SegmentKind::Outro);
         let t: TextRequest = serde_json::from_str(r#"{"id":1,"title":"Name"}"#).unwrap();
         assert_eq!(t.layout, TextLayout::Text);
         assert!(!serde_json::to_string(&t).unwrap().contains("layout"));
