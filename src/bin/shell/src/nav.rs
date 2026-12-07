@@ -38,6 +38,9 @@ pub enum HomeZone {
     Apps,
     /// The rows of what apps publish, under the apps.
     Rows,
+    /// Watch, under the featured title: Left and Right go through the
+    /// titles.
+    Featured,
 }
 
 impl HomeZone {
@@ -46,6 +49,7 @@ impl HomeZone {
             HomeZone::Top => 0,
             HomeZone::Apps => 1,
             HomeZone::Rows => 2,
+            HomeZone::Featured => 3,
         }
     }
 }
@@ -138,6 +142,8 @@ pub struct Counts {
     pub all_apps: usize,
     /// Cards in each of Home's content rows.
     pub home_rows: Vec<usize>,
+    /// Featured titles on Home (Watch is there only with one).
+    pub featured: usize,
     /// Options of the quick settings' audio output list (`false` =
     /// unavailable), while it is open.
     pub quick_audio: Vec<bool>,
@@ -151,6 +157,9 @@ pub struct Counts {
     /// plays, in the button's first seconds. OK on the progress bar presses
     /// it.
     pub player_skip: bool,
+    /// The viewer is moving the playhead (decision 0030): OK seeks there,
+    /// Back leaves it.
+    pub scrubbing: bool,
     /// The on-screen keyboard's current rows (they change with the page).
     pub keyboard: Vec<Vec<keyboard::Cap>>,
 }
@@ -174,6 +183,10 @@ pub enum Effect {
     AppAction(Action),
     /// Open a URI with the app that handles it.
     OpenUri(&'static str),
+    /// Left (-1) or Right (1) on Watch: the featured title before or after.
+    FeaturedStep(i32),
+    /// OK on Watch: open the featured title shown.
+    Watch,
     /// OK on card `card` of Home's content row `row`.
     OpenCard {
         row: usize,
@@ -193,7 +206,13 @@ pub enum Effect {
     Play,
     /// The Pause key: pause (never plays).
     Pause,
+    /// Left or Right on the progress bar: move the playhead by this much
+    /// (ms); the seek follows once the viewer stops (decision 0030).
     Seek(i64),
+    /// OK while moving the playhead: seek there now.
+    ScrubCommit,
+    /// Back while moving the playhead: stay where it plays.
+    ScrubCancel,
     StopPlayback,
     Sleep,
     Restart,
@@ -456,6 +475,9 @@ impl Nav {
         }
         clamp(&mut self.home_app, c.home_apps);
         clamp(&mut self.all_apps, c.all_apps);
+        if c.featured == 0 && self.home_zone == HomeZone::Featured {
+            self.home_zone = HomeZone::Apps;
+        }
         let rows = c.home_rows.len();
         if rows == 0 {
             self.home_card = (0, 0);
@@ -759,9 +781,25 @@ impl Nav {
                 }
             }
             (Top, Action::Down) => {
+                self.home_zone = if c.featured > 0 { Featured } else { Apps };
+                moved
+            }
+            (Featured, Action::Left | Action::Right) if c.featured > 1 => {
+                vec![Effect::FeaturedStep(if action == Action::Left {
+                    -1
+                } else {
+                    1
+                })]
+            }
+            (Featured, Action::Up) => {
+                self.home_zone = Top;
+                moved
+            }
+            (Featured, Action::Down) => {
                 self.home_zone = Apps;
                 moved
             }
+            (Featured, Action::Ok) => vec![Effect::Watch],
             (Top, Action::Ok) => match self.home_top {
                 TOP_SETTINGS => vec![Effect::OpenUri("settings:")],
                 _ => {
@@ -780,7 +818,7 @@ impl Nav {
                 }
             }
             (Apps, Action::Up) => {
-                self.home_zone = Top;
+                self.home_zone = if c.featured > 0 { Featured } else { Top };
                 moved
             }
             (Apps, Action::Down) if !c.home_rows.is_empty() => {
@@ -903,7 +941,8 @@ impl Nav {
     }
 
     /// The player (decision 0026). Three places: the progress bar (Left
-    /// and Right seek, OK plays or pauses), the buttons (Up from the bar;
+    /// and Right move the playhead, which seeks once they stop, decision
+    /// 0030; OK plays or pauses, or seeks now while moving), the buttons (Up from the bar;
     /// Left and Right move, OK opens a panel), and a button's panel (Up and
     /// Down choose or scroll, Left and Right go to the next button's panel,
     /// Back closes it). Play and pause keys work everywhere.
@@ -931,6 +970,8 @@ impl Nav {
                 Action::Tracks if c.player_buttons.contains(&PlayerButton::Subtitles) => {
                     vec![Effect::PlayerPanel(PlayerButton::Subtitles)]
                 }
+                Action::Ok if c.scrubbing => vec![Effect::ScrubCommit],
+                Action::Back if c.scrubbing => vec![Effect::ScrubCancel],
                 Action::Back | Action::Stop => vec![Effect::StopPlayback],
                 // The Skip button has the focus while it shows.
                 Action::Ok if c.player_skip => vec![Effect::SkipSegment],
@@ -1026,6 +1067,7 @@ mod tests {
             home_apps: 8,
             all_apps: 14,
             home_rows: vec![3, 1],
+            featured: 0,
             quick_audio: vec![true, true, false, true],
             notifications: 3,
             player_buttons: vec![
@@ -1037,6 +1079,7 @@ mod tests {
             ],
             player_rows: 4,
             player_skip: false,
+            scrubbing: false,
             keyboard: keyboard::rows(keyboard::Page::Letters, false),
         }
     }
@@ -1052,6 +1095,41 @@ mod tests {
         let mut n = Nav::new();
         assert!(n.handle(Action::Down, &counts()).is_empty());
         assert_eq!(n.screen, Screen::Splash);
+    }
+
+    #[test]
+    fn watch_sits_between_the_top_and_the_apps_and_cycles_the_titles() {
+        let c = Counts {
+            featured: 3,
+            ..counts()
+        };
+        let mut n = booted();
+        n.handle(Action::Up, &c);
+        assert_eq!(n.home_zone, HomeZone::Featured);
+        assert_eq!(n.handle(Action::Right, &c), vec![Effect::FeaturedStep(1)]);
+        assert_eq!(n.handle(Action::Left, &c), vec![Effect::FeaturedStep(-1)]);
+        assert_eq!(
+            n.home_zone,
+            HomeZone::Featured,
+            "Left and Right stay on Watch"
+        );
+        assert_eq!(n.handle(Action::Ok, &c), vec![Effect::Watch]);
+        n.handle(Action::Up, &c);
+        assert_eq!(n.home_zone, HomeZone::Top);
+        n.handle(Action::Down, &c);
+        assert_eq!(n.home_zone, HomeZone::Featured);
+        n.handle(Action::Down, &c);
+        assert_eq!(n.home_zone, HomeZone::Apps);
+        // One title: nothing to cycle.
+        n.handle(Action::Up, &c);
+        let one = Counts {
+            featured: 1,
+            ..counts()
+        };
+        assert!(n.handle(Action::Right, &one).is_empty());
+        // The titles went: back to the apps.
+        n.clamp(&counts());
+        assert_eq!(n.home_zone, HomeZone::Apps);
     }
 
     #[test]
@@ -1233,6 +1311,26 @@ mod tests {
         let mut n = booted();
         n.open_player();
         assert_eq!(n.handle(Action::Ok, &counts()), vec![Effect::PlayPause]);
+    }
+
+    #[test]
+    fn seeking_moves_the_playhead_then_ok_seeks_and_back_stays() {
+        let mut n = booted();
+        n.open_player();
+        let mut c = counts();
+        assert_eq!(n.handle(Action::Left, &c), vec![Effect::Seek(-10_000)]);
+        assert_eq!(n.handle(Action::Rewind, &c), vec![Effect::Seek(-10_000)]);
+        c.scrubbing = true;
+        assert_eq!(
+            n.handle(Action::FastForward, &c),
+            vec![Effect::Seek(30_000)]
+        );
+        assert_eq!(n.handle(Action::Ok, &c), vec![Effect::ScrubCommit]);
+        assert_eq!(n.handle(Action::Back, &c), vec![Effect::ScrubCancel]);
+        assert_eq!(n.screen, Screen::Player, "Back while seeking doesn't stop");
+        // Stop still stops; play and pause still work.
+        assert_eq!(n.handle(Action::PlayPause, &c), vec![Effect::PlayPause]);
+        assert_eq!(n.handle(Action::Stop, &c), vec![Effect::StopPlayback]);
     }
 
     #[test]
@@ -1518,11 +1616,13 @@ mod tests {
         n.home_zone = HomeZone::Rows;
         n.clamp(&Counts {
             home_rows: vec![],
+            featured: 0,
             ..counts()
         });
         assert_eq!(n.home_zone, HomeZone::Apps);
         let none = Counts {
             home_rows: vec![],
+            featured: 0,
             ..counts()
         };
         n.handle(Action::Down, &none);

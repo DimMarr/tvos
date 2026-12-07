@@ -32,6 +32,7 @@ mod keyboard_view;
 mod player;
 mod system;
 mod tracks;
+mod trickplay;
 mod volume;
 
 use apps_view::*;
@@ -472,6 +473,7 @@ impl Shell {
                         .map_or(0, |r| r.cards.row_count())
                 })
                 .collect(),
+            featured: self.featured.count,
             quick_audio: match self.nav.quick_audio {
                 Some(_) => match cache.and_then(|c| c.quick_audio.as_ref()) {
                     Some(page) => page.enabled(),
@@ -481,6 +483,7 @@ impl Shell {
             },
             notifications: self.notifications.len(),
             player_buttons: self.player_buttons(),
+            scrubbing: self.player.seeking.scrub.is_some(),
             player_rows: match self.nav.player_button {
                 Some(b) if self.nav.player_panel => self.panel_lines(b).len(),
                 _ => 0,
@@ -649,6 +652,8 @@ impl Shell {
             Effect::AppAction(a) => self.app_action(a),
             Effect::OpenUri(uri) => self.open_uri(uri),
             Effect::OpenCard { row, card } => self.open_card(row, card),
+            Effect::FeaturedStep(d) => self.featured_step(d),
+            Effect::Watch => self.featured_watch(),
             Effect::WentHome => {
                 self.move_done(false);
                 self.stop_all_apps();
@@ -700,16 +705,9 @@ impl Shell {
                 self.services.player(PlayerCommand::Pause);
                 self.show_controls();
             }
-            Effect::Seek(delta) => {
-                if self.player.info.is_some() {
-                    self.seek_to(
-                        (self.player.position_ms as i64)
-                            .saturating_add(delta)
-                            .max(0) as u64,
-                    );
-                }
-                self.show_controls();
-            }
+            Effect::Seek(delta) => self.scrub(delta),
+            Effect::ScrubCommit => self.scrub_commit(),
+            Effect::ScrubCancel => self.scrub_cancel(),
             Effect::PlayerControls => self.show_controls(),
             Effect::SkipSegment => self.skip(),
             Effect::PlayerPanel(b) => self.open_panel(b),
@@ -1032,6 +1030,8 @@ impl Shell {
             ),
             // The Skip button goes by itself.
             on(self.nav.screen == Screen::Player, self.skip_hides_at()),
+            // The seek, once the viewer stops moving the playhead.
+            self.player.seeking.scrub.map(|s| s.at),
             self.hold_due(),
             self.home_held_since.map(|t| t + HOME_HOLD),
         ]
@@ -1081,6 +1081,10 @@ impl Shell {
             if let Err(e) = self.switch_mode(None) {
                 log::warn!("display: cannot return to UI mode: {e}");
             }
+            changed = true;
+        }
+        if self.player.seeking.scrub.is_some_and(|s| now >= s.at) {
+            self.scrub_commit();
             changed = true;
         }
         let saver = self.store.get().screen_saver_minutes;
@@ -1243,6 +1247,7 @@ impl Shell {
     fn player_controls_shown(&self) -> bool {
         let p = &self.player;
         self.nav.player_button.is_some()
+            || p.seeking.scrub.is_some()
             || p.state != Some(PlaybackState::Playing)
             || p.controls_until.is_some_and(|t| Instant::now() < t)
     }
@@ -1270,8 +1275,19 @@ impl Shell {
         }
         let known = p.info.as_ref().map(|i| i.duration_ms).unwrap_or(0);
         let dur = known.max(1);
-        let left = dur.saturating_sub(p.position_ms);
-        ui.set_player_elapsed(data::fmt_duration(p.position_ms).into());
+        // Seeking: the time where the viewer takes it, its picture, and
+        // the fill where it plays.
+        let scrub = p.seeking.scrub.map(|s| s.to_ms);
+        let at = scrub.unwrap_or(p.position_ms);
+        ui.set_player_scrubbing(scrub.is_some());
+        ui.set_player_head((at as f32 / dur as f32).clamp(0.0, 1.0));
+        let trick = scrub.and(p.seeking.shown.as_ref()).map(|s| s.1.clone());
+        ui.set_player_has_trick(trick.is_some());
+        if let Some(t) = trick {
+            ui.set_player_trick(t);
+        }
+        let left = dur.saturating_sub(at);
+        ui.set_player_elapsed(data::fmt_duration(at).into());
         ui.set_player_remaining(if known > 0 {
             format!("-{}", data::fmt_duration(left)).into()
         } else {

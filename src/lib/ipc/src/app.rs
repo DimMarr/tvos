@@ -122,6 +122,10 @@ pub struct PlayRequest {
     /// offers to skip it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub segments: Vec<PlaySegment>,
+    /// Pictures of the title over time, shown above the progress bar while
+    /// the viewer seeks (decision 0030). Empty: the time alone is shown.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub trickplay: Vec<TrickplayImage>,
 }
 
 /// A subtitle file for the player: SRT, ASS or WebVTT. Fetched with the
@@ -175,6 +179,24 @@ pub enum SegmentKind {
     /// A kind this version doesn't know (a newer app's): no button.
     #[serde(other)]
     Other,
+}
+
+/// One trickplay picture: what the title shows from `start_ms` until the
+/// next picture's start.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct TrickplayImage {
+    /// From when it shows the title, in ms from the beginning.
+    pub start_ms: u64,
+    /// An absolute path the shell can read (PNG, JPEG or WebP), in the
+    /// app's data folder or its own files, like `PlayAbout::poster`. Read
+    /// when it is needed, not before.
+    pub path: String,
+    /// The picture is only this part of the file, in its pixels: `[x, y,
+    /// width, height]`. For sheets of tiles (Jellyfin's: 10 × 10 pictures
+    /// a file), every tile of a sheet is an entry with the same `path`.
+    /// None: the whole file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crop: Option<[u32; 4]>,
 }
 
 /// What a title is, as the player's About panel shows it (decision 0026).
@@ -421,8 +443,14 @@ pub struct Welcome {
     pub scale: f32,
     /// How long the surface is, in bytes.
     pub surface_bytes: u64,
-    /// The app's own folder on the data partition, created for it.
+    /// The app's own folder on the data partition, created for it. Its
+    /// local storage is in it (decision 0031).
     pub data_dir: String,
+    /// The app's cache folder (`CacheStorage`, decision 0031), created for
+    /// it: the system may empty it. Empty from a shell older than it: the
+    /// app works it out from `data_dir` (`<data>/app-cache/<id>`).
+    #[serde(default)]
+    pub cache_dir: String,
     pub preferences: Preferences,
 }
 
@@ -600,7 +628,10 @@ mod tests {
         });
         let line = serde_json::to_string(&p).unwrap();
         assert!(
-            !line.contains("headers") && !line.contains("about") && !line.contains("chapters"),
+            !line.contains("headers")
+                && !line.contains("about")
+                && !line.contains("chapters")
+                && !line.contains("trickplay"),
             "{line}"
         );
         assert_eq!(serde_json::from_str::<AppRequest>(&line).unwrap(), p);
@@ -672,6 +703,18 @@ mod tests {
                     start_ms: 5_000,
                     end_ms: 65_000,
                 }],
+                trickplay: vec![
+                    TrickplayImage {
+                        start_ms: 0,
+                        path: "/data/app-data/x/trickplay/0.jpg".into(),
+                        crop: Some([0, 0, 320, 180]),
+                    },
+                    TrickplayImage {
+                        start_ms: 10_000,
+                        path: "/data/app-data/x/trickplay/0.jpg".into(),
+                        crop: Some([320, 0, 320, 180]),
+                    },
+                ],
                 ..Default::default()
             }),
             AppRequest::TextInput(TextRequest {
