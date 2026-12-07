@@ -82,6 +82,9 @@ pub(super) struct PlayerView {
     /// The segment playing (its place in `NowPlaying::segments`) and when
     /// it was first seen: its Skip button shows for `SKIP_SHOWN`.
     pub(super) skip_seen: Cell<Option<(usize, Instant)>>,
+    /// The id of the title asked for last (`PlayerCommand::Open::title`):
+    /// the playback's events for any other are of a title already left.
+    pub(super) title: u64,
 }
 
 /// One line of the player's information panel.
@@ -181,6 +184,8 @@ impl Shell {
         self.player.plane_refused = String::new();
         self.player.linger_secs = None;
         self.player.skip_seen.set(None);
+        // Never 0: events without an id aren't this title's.
+        self.player.title = self.player.title.wrapping_add(1).max(1);
         // Frames are made at the screen's size, SDR until an HDR video opens.
         self.send_output();
         self.services.player(PlayerCommand::Open {
@@ -190,6 +195,7 @@ impl Shell {
                 subtitles,
             },
             start_ms,
+            title: self.player.title,
         });
         self.revert_mode_at = None;
         self.nav.open_player();
@@ -321,7 +327,7 @@ impl Shell {
     /// whether GPU frames can go on a display plane as they are.
     fn send_output(&self) {
         if let Some(caps) = self.display_caps() {
-            self.services.player(PlayerCommand::Display { caps });
+            self.services.player(PlayerCommand::DisplayCaps { caps });
         }
         if let Some(d) = self.display() {
             self.services.player(PlayerCommand::Output {
@@ -334,7 +340,7 @@ impl Shell {
     }
 
     /// What the display can do, for the playback to decide what it should do
-    /// for a video (`PlayerEvent::Display`).
+    /// for a video (`PlayerEvent::DisplayPlan`).
     fn display_caps(&self) -> Option<DisplayCaps> {
         let d = self.display()?;
         Some(DisplayCaps {
@@ -413,11 +419,13 @@ impl Shell {
                 }
             }
             PlayerEvent::Stats { stats } => self.player.stats = Some(stats),
-            PlayerEvent::Opened { info } => {
+            PlayerEvent::Opened { info, title } => {
                 // Only for the title being opened: one the user already
-                // left (Back or Home while it opened) must not switch the
-                // TV's refresh rate or HDR under the menus, nor play.
-                if self.player.state != Some(PlaybackState::Opening)
+                // left (Back or Home while it opened, or another title
+                // since) must not switch the TV's refresh rate or HDR under
+                // the menus, nor play.
+                if title != self.player.title
+                    || self.player.info.is_some()
                     || self.nav.screen != Screen::Player
                 {
                     log::info!("player: {} opened after it was left; ignored", info.uri);
@@ -427,20 +435,29 @@ impl Shell {
             }
             // What the display should do for it, decided by the playback:
             // done here, which owns the display.
-            PlayerEvent::Display { plan } => {
-                if self.player.info.is_none() || self.nav.screen != Screen::Player {
+            PlayerEvent::DisplayPlan { plan, title } => {
+                if title != self.player.title
+                    || self.player.info.is_none()
+                    || self.nav.screen != Screen::Player
+                {
                     return;
                 }
                 self.apply_display_plan(plan);
                 // Start only after the mode switch: TVs blank while they resync.
                 self.services.player(PlayerCommand::Play);
             }
-            // The app that asked hears where it is.
+            // The app that asked hears where it is (of its title only: one
+            // left a moment ago may still be telling).
             PlayerEvent::Progress {
                 position_ms,
                 duration_ms,
                 paused,
-            } => self.playback_progress(position_ms, duration_ms, paused),
+                title,
+            } => {
+                if title == self.player.title {
+                    self.playback_progress(position_ms, duration_ms, paused);
+                }
+            }
             PlayerEvent::State { state } => {
                 self.player.state = Some(state);
                 if state == PlaybackState::Ended && self.nav.screen == Screen::Player {
