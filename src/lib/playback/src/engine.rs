@@ -1560,7 +1560,9 @@ impl Session {
         let remote = is_remote(uri);
         let path = uri.strip_prefix("file://").unwrap_or(uri);
         let mut media = match input {
-            PlayerInput::Container { headers, .. } => {
+            PlayerInput::Container {
+                headers, subtitles, ..
+            } => {
                 let media = if remote {
                     let stream = Stream::open(uri, headers.clone(), closed.clone())?;
                     Media::open_source(
@@ -1573,7 +1575,7 @@ impl Session {
                 } else {
                     Media::open(path, true)?
                 };
-                Pipeline::container(media)
+                Pipeline::container(media, subtitles, closed.clone())
             }
             PlayerInput::Custom(c) => Pipeline::custom(c.clone(), closed.clone())?,
         };

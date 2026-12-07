@@ -44,7 +44,9 @@ Not in it: any screen, controls, panel, About, chapters, or what an app is.
 
 - **`Container`**: a classic container (Matroska, MP4, MPEG-TS...) from
   wherever it comes (a file, an `http(s)` server, HLS). The file says what is
-  in it; the tracks are its own. This is what the player screen uses.
+  in it; the tracks are its own, and the subtitle files the consumer adds
+  (`subtitles`, as a custom input's). This is what the player screen uses:
+  an app's `PlayRequest::subtitles` go there.
 - **`Custom`**: the consumer says where everything comes from. A
   `CustomInput` has an optional **video** source, an ordered list of
   **audio** sources (a track's `index` is its place in the list; the first
@@ -63,7 +65,7 @@ be listed (codec, channels) and again when chosen. A switch of audio is a seek
 like any track switch.
 
 **Subtitles change while it plays.** `SetSubtitles { subtitles }` replaces the
-list: sources no longer in it go, new ones are read, the others stay (same
+list (a custom input's, or the files added to a container): sources no longer in it go, new ones are read, the others stay (same
 id), and nothing seeks. A subtitle lists the audio tracks it goes with
 (`audio`, empty: all): the list on offer is those of the audio in use, so a
 switch of audio swaps the list, and the track shown goes off if it doesn't go

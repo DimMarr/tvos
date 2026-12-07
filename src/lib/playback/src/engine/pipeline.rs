@@ -35,7 +35,7 @@ impl Part {
     }
 }
 
-/// A subtitle of the consumer's, read into the video source.
+/// A subtitle file of the consumer's, read into the video source.
 struct SubEntry {
     spec: SubtitleSpec,
     /// The id the video source gave it.
@@ -45,14 +45,10 @@ struct SubEntry {
 /// What the consumer said, and what is known of it.
 struct Custom {
     input: CustomInput,
-    closed: Cancel,
     /// Each audio source as a track (what was probed, with what the
     /// consumer said on top).
     audio: Vec<AvTrack>,
     audio_sel: Option<usize>,
-    subs: Vec<SubEntry>,
-    /// The subtitle list as last told: (id, default).
-    told: Vec<(usize, bool)>,
 }
 
 pub(super) struct Pipeline {
@@ -60,6 +56,11 @@ pub(super) struct Pipeline {
     video: Option<usize>,
     audio: Option<usize>,
     custom: Option<Custom>,
+    closed: Cancel,
+    /// The consumer's subtitle files (a container's or a custom input's).
+    subs: Vec<SubEntry>,
+    /// The subtitle list as last told: (id, default).
+    told: Vec<(usize, bool)>,
     /// The subtitle list changed since `take_subtitles` was last called.
     subtitles_changed: bool,
 }
@@ -120,15 +121,23 @@ fn same_subtitle(a: &SubtitleSpec, b: &SubtitleSpec) -> bool {
 }
 
 impl Pipeline {
-    pub(super) fn container(media: Media) -> Self {
+    /// A container, and the consumer's subtitle files to add to its own
+    /// tracks.
+    pub(super) fn container(media: Media, subtitles: &[SubtitleSpec], closed: Cancel) -> Self {
         let i = media.info();
-        Self {
+        let mut p = Self {
             parts: vec![Part::new(media, 0)],
             video: i.video.map(|_| 0),
             audio: Some(0),
             custom: None,
+            closed,
+            subs: Vec::new(),
+            told: Vec::new(),
             subtitles_changed: false,
-        }
+        };
+        p.set_subtitles(subtitles);
+        p.subtitles_changed = false;
+        p
     }
 
     /// Open what the consumer describes: the video, the first audio track
@@ -178,17 +187,17 @@ impl Pipeline {
         }
         let custom = Custom {
             input: input.clone(),
-            closed,
             audio: tracks,
             audio_sel: first,
-            subs: Vec::new(),
-            told: Vec::new(),
         };
         let mut p = Self {
             parts,
             video,
             audio,
             custom: Some(custom),
+            closed,
+            subs: Vec::new(),
+            told: Vec::new(),
             subtitles_changed: false,
         };
         p.set_subtitles(&input.subtitles);
@@ -201,14 +210,18 @@ impl Pipeline {
     /// The audio tracks, and the subtitles on offer: the video source's own
     /// and the consumer's that go with the audio in use.
     pub(super) fn tracks(&self) -> Vec<AvTrack> {
-        let Some(c) = &self.custom else {
-            return self.parts[0].media.tracks();
+        let (mut out, all) = match &self.custom {
+            None => {
+                let all = self.parts[0].media.tracks();
+                (all.iter().filter(|t| t.audio).cloned().collect(), all)
+            }
+            Some(c) => match self.video {
+                Some(v) => (c.audio.clone(), self.parts[v].media.tracks()),
+                None => return c.audio.clone(),
+            },
         };
-        let mut out = c.audio.clone();
-        let Some(v) = self.video else { return out };
-        let all = self.parts[v].media.tracks();
         out.extend(all.iter().filter(|t| !t.audio && !t.external).cloned());
-        for e in c.subs.iter().filter(|e| self.fits(&e.spec)) {
+        for e in self.subs.iter().filter(|e| self.fits(&e.spec)) {
             if let Some(t) = all.iter().find(|t| t.id == e.id) {
                 out.push(AvTrack {
                     default: e.spec.default,
@@ -228,8 +241,7 @@ impl Pipeline {
     /// The subtitle track the consumer marked `default` and that is on
     /// offer: it starts shown.
     pub(super) fn default_subtitle(&self) -> Option<usize> {
-        let c = self.custom.as_ref()?;
-        c.subs
+        self.subs
             .iter()
             .find(|e| e.spec.default && self.fits(&e.spec))
             .map(|e| e.id)
@@ -257,7 +269,7 @@ impl Pipeline {
         if c.audio_sel == Some(id) {
             return Ok(());
         }
-        let media = open_part(&spec.source, &c.closed, false, true)?;
+        let media = open_part(&spec.source, &self.closed, false, true)?;
         let part = Part::new(media, offset_us(&spec.source));
         match self.audio {
             Some(a) => self.parts[a] = part,
@@ -280,19 +292,21 @@ impl Pipeline {
         }
     }
 
-    /// The subtitle tracks are now `list` (a custom input): those no longer
-    /// in it are taken away, the new ones are read, the others stay.
+    /// The consumer's subtitle files are now `list`: those no longer in it
+    /// are taken away, the new ones are read, the others stay.
     pub(super) fn set_subtitles(&mut self, list: &[SubtitleSpec]) {
-        let (Some(v), Some(c)) = (self.video, self.custom.as_mut()) else {
+        let Some(v) = self.video else {
             if !list.is_empty() {
-                log::warn!("subtitles: nothing to draw them on, or not a custom input");
+                log::warn!("subtitles: no video to draw them on");
             }
             return;
         };
-        c.input.subtitles = list.to_vec();
+        if let Some(c) = self.custom.as_mut() {
+            c.input.subtitles = list.to_vec();
+        }
         let media = &mut self.parts[v].media;
         // Gone: not in the new list as they were read.
-        c.subs.retain(|old| {
+        self.subs.retain(|old| {
             let kept = list.iter().any(|s| same_subtitle(s, &old.spec));
             if !kept {
                 if let Err(e) = media.remove_subtitle(old.id) {
@@ -305,13 +319,13 @@ impl Pipeline {
         // in the new order; new ones are read.
         let mut now: Vec<SubEntry> = Vec::new();
         for s in list {
-            if let Some(i) = c.subs.iter().position(|e| same_subtitle(s, &e.spec)) {
-                let mut e = c.subs.remove(i);
+            if let Some(i) = self.subs.iter().position(|e| same_subtitle(s, &e.spec)) {
+                let mut e = self.subs.remove(i);
                 e.spec = s.clone();
                 now.push(e);
                 continue;
             }
-            match add_subtitle(media, s, &c.closed) {
+            match add_subtitle(media, s, &self.closed) {
                 Ok(id) => now.push(SubEntry {
                     spec: s.clone(),
                     id,
@@ -319,19 +333,19 @@ impl Pipeline {
                 Err(e) => log::warn!("subtitles: {}: {e}", s.source.uri),
             }
         }
-        c.subs = now;
+        self.subs = now;
         self.reconcile_subtitles();
     }
 
     /// The subtitle shown must still be on offer; the list is told again if
     /// it changed.
     fn reconcile_subtitles(&mut self) {
-        let (Some(v), Some(c)) = (self.video, &self.custom) else {
+        let Some(v) = self.video else {
             return;
         };
         let shown = self.parts[v].media.selected().1;
         let gone = shown.is_some_and(|id| {
-            id >= tvos_av::EXTERNAL && !c.subs.iter().any(|e| e.id == id && self.fits(&e.spec))
+            id >= tvos_av::EXTERNAL && !self.subs.iter().any(|e| e.id == id && self.fits(&e.spec))
         });
         if gone {
             if let Err(e) = self.parts[v].media.select_subtitle(None) {
@@ -344,9 +358,8 @@ impl Pipeline {
             .filter(|t| !t.audio)
             .map(|t| (t.id, t.default))
             .collect();
-        let c = self.custom.as_mut().unwrap();
-        if now != c.told {
-            c.told = now;
+        if now != self.told {
+            self.told = now;
             self.subtitles_changed = true;
         }
     }
@@ -895,6 +908,52 @@ mod tests {
         let mut p = p;
         p.select_audio(1).unwrap();
         assert_eq!(p.default_subtitle(), None);
+    }
+
+    #[test]
+    fn a_container_offers_subtitle_files_next_to_its_own_tracks() {
+        let Some(mkv) = make(
+            "c.mkv",
+            &[
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=320x240:rate=25:duration=2",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:duration=2",
+                "-c:v",
+                "mpeg2video",
+                "-c:a",
+                "ac3",
+            ],
+        ) else {
+            return;
+        };
+        let mut forced = sub(srt("c.en.srt", "SIGNS"), "eng", vec![]);
+        forced.forced = true;
+        let mut fr = sub(srt("c.fr.srt", "FRANCAIS"), "fra", vec![]);
+        fr.default = true;
+        let media = Media::open(&mkv, true).unwrap();
+        let mut p = Pipeline::container(media, &[forced, fr.clone()], Arc::new(|| false));
+        let tracks = p.tracks();
+        assert_eq!(tracks.iter().filter(|t| t.audio).count(), 1);
+        let subs: Vec<_> = tracks.iter().filter(|t| !t.audio).collect();
+        assert_eq!(
+            subs.iter()
+                .map(|t| (t.language.as_deref(), t.forced, t.default))
+                .collect::<Vec<_>>(),
+            [(Some("eng"), true, false), (Some("fra"), false, true)]
+        );
+        let id = p.default_subtitle().expect("the default one starts shown");
+        p.select_subtitle(Some(id)).unwrap();
+        assert_eq!(p.selected().1, Some(id));
+        assert!(p.take_subtitles().is_none());
+        // `SetSubtitles` works on a container too.
+        p.set_subtitles(&[fr]);
+        assert_eq!(p.take_subtitles().map(|t| t.len()), Some(1));
+        assert_eq!(p.selected().1, Some(id));
     }
 
     #[test]

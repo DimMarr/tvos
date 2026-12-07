@@ -129,10 +129,10 @@ pub enum PlayerCommand {
         #[serde(default, skip_serializing_if = "is_zero")]
         start_ms: u64,
     },
-    /// A custom input's subtitle list is now this one (see `CustomInput`):
-    /// tracks no longer listed go, new ones are read, the one shown stays if
-    /// it is still listed (and still fits the audio in use). Answered with
-    /// `PlayerEvent::Subtitles`. Without effect on a container.
+    /// The consumer's subtitle files are now these (a custom input's, or
+    /// those added to a container): tracks no longer listed go, new ones are
+    /// read, the one shown stays if it is still listed (and still fits the
+    /// audio in use). Answered with `PlayerEvent::Subtitles`.
     SetSubtitles {
         subtitles: Vec<SubtitleSpec>,
     },
@@ -188,11 +188,15 @@ pub enum PlayerInput {
     /// A classic container (Matroska, MP4, MPEG-TS...), from wherever it
     /// comes (a file, an `http(s)` server, HLS): the file says what is in
     /// it, the tracks are its own. `headers` go with every request to a
-    /// server: credentials travel here, never in the URI.
+    /// server: credentials travel here, never in the URI. `subtitles`:
+    /// subtitle files offered next to the file's own tracks (as a custom
+    /// input's: a `default` one starts shown).
     Container {
         uri: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         headers: Vec<(String, String)>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        subtitles: Vec<SubtitleSpec>,
     },
     /// The consumer says where the video, each audio track and each
     /// subtitle track come from, and which is what.
@@ -204,6 +208,7 @@ impl PlayerInput {
         Self::Container {
             uri: uri.into(),
             headers,
+            subtitles: Vec::new(),
         }
     }
 
