@@ -74,6 +74,10 @@ with the new sound. Every change of the list is told whole
 
 Limits: subtitle sources are text (SRT, ASS, WebVTT, or a container with such
 a stream), read whole when added; picture subtitles (`.sup`) aren't read.
+A container's subtitle files on a server don't hold the opening up: they are
+fetched on a thread (10 s for all of them) and added once it plays, told with
+`PlayerEvent::Subtitles` (a `default` one shown then, unless the viewer chose).
+A custom input's are read before it opens.
 Raw video has no timestamps: its frames are timed from the frame rate (25 if
 none is given), it has no length (give `duration_ms`) and a seek starts over
 from the beginning, decoding and dropping up to the target.

@@ -492,6 +492,7 @@ fn decode_loop(sh: Arc<Shared>, mut media: Pipeline) {
     let mut export_failed: Option<String> = None;
     *sh.details.lock().unwrap() = Some(media.info());
     let mut details_at = std::time::Instant::now();
+    let mut started = false;
     loop {
         if details_at.elapsed() > Duration::from_millis(900) {
             let info = media.info();
@@ -508,6 +509,18 @@ fn decode_loop(sh: Arc<Shared>, mut media: Pipeline) {
         if sh.stop.load(Ordering::Relaxed) {
             return;
         }
+        // A container's subtitle files from servers come once it plays (so
+        // never before the shell heard it opened).
+        started |= sh.playing.load(Ordering::Relaxed);
+        if started && media.poll_late() {
+            if let Some(tracks) = media.take_subtitles() {
+                (sh.send)(PlayerEvent::Subtitles {
+                    tracks: tracks.iter().map(to_track).collect(),
+                });
+            }
+            let (audio, subtitle) = media.selected();
+            (sh.send)(PlayerEvent::Tracks { audio, subtitle });
+        }
         let reqs = std::mem::take(&mut *sh.track_req.lock().unwrap());
         if !reqs.is_empty() {
             let mut rechoose = false;
@@ -517,7 +530,7 @@ fn decode_loop(sh: Arc<Shared>, mut media: Pipeline) {
                         rechoose = true;
                         media.select_audio(i)
                     }
-                    TrackReq::Subtitle(i) => media.select_subtitle(i),
+                    TrackReq::Subtitle(i) => media.pick_subtitle(i),
                     TrackReq::Subtitles(ref list) => {
                         media.set_subtitles(list);
                         Ok(())

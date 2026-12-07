@@ -11,7 +11,19 @@
 //! and their times are shifted by the consumer's offsets.
 
 use super::*;
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::time::Instant;
 use tvos_av::{Info, OpenOptions, SubtitleOptions, Track as AvTrack};
+
+/// How long a container's subtitle files from servers have, all together,
+/// to come once the title has opened.
+const LATE_DEADLINE: Duration = Duration::from_secs(10);
+
+/// The most a subtitle file can weigh.
+const SUBTITLE_MAX: usize = 16 << 20;
+
+/// Subtitle files fetched from servers: what was read of each.
+type Fetched = Vec<(SubtitleSpec, Result<Vec<u8>, String>)>;
 
 /// One source being read.
 struct Part {
@@ -63,6 +75,12 @@ pub(super) struct Pipeline {
     told: Vec<(usize, bool)>,
     /// The subtitle list changed since `take_subtitles` was last called.
     subtitles_changed: bool,
+    /// A container's subtitle files from servers, on their way (they
+    /// don't hold the opening up).
+    late: Option<Receiver<Fetched>>,
+    /// The viewer chose a subtitle (or Off): files that come late don't
+    /// change it.
+    picked: bool,
 }
 
 /// A source opened as the consumer says. `video` and `audio`: use that
@@ -122,7 +140,8 @@ fn same_subtitle(a: &SubtitleSpec, b: &SubtitleSpec) -> bool {
 
 impl Pipeline {
     /// A container, and the consumer's subtitle files to add to its own
-    /// tracks.
+    /// tracks. Files are read now; those on a server are fetched on a
+    /// thread and come later (`poll_late`).
     pub(super) fn container(media: Media, subtitles: &[SubtitleSpec], closed: Cancel) -> Self {
         let i = media.info();
         let mut p = Self {
@@ -130,13 +149,22 @@ impl Pipeline {
             video: i.video.map(|_| 0),
             audio: Some(0),
             custom: None,
-            closed,
+            closed: closed.clone(),
             subs: Vec::new(),
             told: Vec::new(),
             subtitles_changed: false,
+            late: None,
+            picked: false,
         };
-        p.set_subtitles(subtitles);
+        let (remote, local): (Vec<_>, Vec<_>) = subtitles
+            .iter()
+            .cloned()
+            .partition(|s| is_remote(&s.source.uri));
+        p.set_subtitles(&local);
         p.subtitles_changed = false;
+        if p.video.is_some() && !remote.is_empty() {
+            p.late = Some(fetch_late(remote, closed));
+        }
         p
     }
 
@@ -199,6 +227,8 @@ impl Pipeline {
             subs: Vec::new(),
             told: Vec::new(),
             subtitles_changed: false,
+            late: None,
+            picked: false,
         };
         p.set_subtitles(&input.subtitles);
         p.subtitles_changed = false;
@@ -292,9 +322,88 @@ impl Pipeline {
         }
     }
 
+    /// The viewer chose a subtitle track (or Off).
+    pub(super) fn pick_subtitle(&mut self, id: Option<usize>) -> Result<(), String> {
+        self.picked = true;
+        self.select_subtitle(id)
+    }
+
+    /// The subtitle files from servers, if they came since: added to the
+    /// list, and the default one (else a forced one in the language of the
+    /// sound) shown unless the viewer chose already. Whether the list
+    /// changed.
+    pub(super) fn poll_late(&mut self) -> bool {
+        let Some(rx) = &self.late else { return false };
+        let got = match rx.try_recv() {
+            Ok(got) => got,
+            Err(TryRecvError::Empty) => return false,
+            Err(TryRecvError::Disconnected) => {
+                self.late = None;
+                return false;
+            }
+        };
+        self.late = None;
+        let Some(v) = self.video else { return false };
+        let mut added = Vec::new();
+        for (spec, read) in got {
+            let media = &mut self.parts[v].media;
+            let source = |data| -> Box<dyn tvos_av::Source> { Box::new(Bytes { data, pos: 0 }) };
+            match read.and_then(|data| {
+                add_subtitle_from(media, &spec, &spec.source.uri, Some(source(data)))
+            }) {
+                Ok(id) => {
+                    log::info!("subtitles: {} came", spec.source.uri);
+                    added.push(id);
+                    self.subs.push(SubEntry { spec, id });
+                }
+                Err(e) => log::warn!("subtitles: {}: {e}", spec.source.uri),
+            }
+        }
+        if added.is_empty() {
+            return false;
+        }
+        self.reconcile_subtitles();
+        if !self.picked && self.selected().1.is_none() {
+            let tracks = self.tracks();
+            let audio_lang = self
+                .selected()
+                .0
+                .and_then(|a| tracks.iter().find(|t| t.audio && t.id == a))
+                .and_then(|t| t.language.clone())
+                .unwrap_or_default();
+            let new = |id: &usize| added.contains(id);
+            let choice = self
+                .subs
+                .iter()
+                .find(|e| new(&e.id) && e.spec.default && self.fits(&e.spec))
+                .map(|e| e.id)
+                .or_else(|| {
+                    tracks
+                        .iter()
+                        .find(|t| {
+                            !t.audio
+                                && new(&t.id)
+                                && is_forced(t)
+                                && t.language
+                                    .as_deref()
+                                    .is_some_and(|l| tvos_media::lang::same(l, &audio_lang))
+                        })
+                        .map(|t| t.id)
+                });
+            if let Some(id) = choice {
+                if let Err(e) = self.select_subtitle(Some(id)) {
+                    log::warn!("subtitles: {e}");
+                }
+            }
+        }
+        true
+    }
+
     /// The consumer's subtitle files are now `list`: those no longer in it
     /// are taken away, the new ones are read, the others stay.
     pub(super) fn set_subtitles(&mut self, list: &[SubtitleSpec]) {
+        // This list replaces the files still on their way.
+        self.late = None;
         let Some(v) = self.video else {
             if !list.is_empty() {
                 log::warn!("subtitles: no video to draw them on");
@@ -577,6 +686,75 @@ fn audio_track(n: usize, spec: &AudioSpec, probed: Option<Info>) -> AvTrack {
     }
 }
 
+/// A subtitle file already read.
+struct Bytes {
+    data: Vec<u8>,
+    pos: u64,
+}
+
+impl tvos_av::Source for Bytes {
+    fn read(&mut self, buf: &mut [u8]) -> Result<usize, String> {
+        let rest = self.data.get(self.pos as usize..).unwrap_or_default();
+        let n = rest.len().min(buf.len());
+        buf[..n].copy_from_slice(&rest[..n]);
+        self.pos += n as u64;
+        Ok(n)
+    }
+    fn position(&self) -> u64 {
+        self.pos
+    }
+    fn seek(&mut self, pos: u64) {
+        self.pos = pos.min(self.data.len() as u64);
+    }
+    fn size(&self) -> Option<u64> {
+        Some(self.data.len() as u64)
+    }
+    fn error(&self) -> Option<String> {
+        None
+    }
+}
+
+/// Fetch subtitle files from servers on a thread, all within
+/// `LATE_DEADLINE`: what was read comes at once on the channel.
+fn fetch_late(list: Vec<SubtitleSpec>, closed: Cancel) -> Receiver<Fetched> {
+    let (tx, rx) = mpsc::channel();
+    let deadline = Instant::now() + LATE_DEADLINE;
+    let cancel: Cancel = Arc::new(move || closed() || Instant::now() >= deadline);
+    let fetch = move || {
+        let got = list
+            .into_iter()
+            .map(|s| {
+                let read = fetch(&s.source, &cancel);
+                (s, read)
+            })
+            .collect();
+        let _ = tx.send(got);
+    };
+    if let Err(e) = std::thread::Builder::new()
+        .name("subtitles".into())
+        .spawn(fetch)
+    {
+        log::warn!("subtitles: no thread to fetch them: {e}");
+    }
+    rx
+}
+
+/// One file from a server, whole.
+fn fetch(spec: &SourceSpec, cancel: &Cancel) -> Result<Vec<u8>, String> {
+    let mut stream = Stream::open(&spec.uri, spec.headers.clone(), cancel.clone())?;
+    let (mut out, mut buf) = (Vec::new(), vec![0u8; 64 * 1024]);
+    loop {
+        let n = stream.read(&mut buf)?;
+        if n == 0 {
+            return Ok(out);
+        }
+        out.extend_from_slice(&buf[..n]);
+        if out.len() > SUBTITLE_MAX {
+            return Err("too large for subtitles".into());
+        }
+    }
+}
+
 /// Read a subtitle source into the video source: the id of its track.
 fn add_subtitle(media: &mut Media, s: &SubtitleSpec, closed: &Cancel) -> Result<usize, String> {
     let (url, from): (String, Option<Box<dyn tvos_av::Source>>) = if is_remote(&s.source.uri) {
@@ -598,8 +776,19 @@ fn add_subtitle(media: &mut Media, s: &SubtitleSpec, closed: &Cancel) -> Result<
             None,
         )
     };
+    add_subtitle_from(media, s, &url, from)
+}
+
+/// Read a subtitle into the video source from `url`, or from `from` (`url`
+/// then only names it).
+fn add_subtitle_from(
+    media: &mut Media,
+    s: &SubtitleSpec,
+    url: &str,
+    from: Option<Box<dyn tvos_av::Source>>,
+) -> Result<usize, String> {
     let opts = SubtitleOptions {
-        url: &url,
+        url,
         format: s.source.format.as_deref(),
         offset_us: offset_us(&s.source),
         language: s.language.as_deref(),
@@ -954,6 +1143,78 @@ mod tests {
         p.set_subtitles(&[fr]);
         assert_eq!(p.take_subtitles().map(|t| t.len()), Some(1));
         assert_eq!(p.selected().1, Some(id));
+    }
+
+    /// A slow range server for one file: it answers after `delay`.
+    fn serve_slowly(file: Vec<u8>, delay: Duration) -> String {
+        use std::io::{BufRead, BufReader, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/s.srt", l.local_addr().unwrap());
+        let file = Arc::new(file);
+        std::thread::spawn(move || {
+            for s in l.incoming() {
+                let (mut s, file) = (s.unwrap(), file.clone());
+                std::thread::spawn(move || {
+                    let mut from = 0usize;
+                    for line in BufReader::new(s.try_clone().unwrap()).lines() {
+                        let Ok(line) = line else { return };
+                        if line.is_empty() {
+                            break;
+                        }
+                        if let Some(r) = line.to_ascii_lowercase().strip_prefix("range: bytes=") {
+                            from = r.trim_end_matches('-').parse().unwrap();
+                        }
+                    }
+                    std::thread::sleep(delay);
+                    let total = file.len();
+                    let _ = write!(
+                        s,
+                        "HTTP/1.1 206 OK\r\nContent-Range: bytes {from}-{}/{total}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        total - 1,
+                        total - from
+                    );
+                    let _ = s.write_all(&file[from..]);
+                });
+            }
+        });
+        url
+    }
+
+    #[test]
+    fn subtitle_files_from_a_server_come_after_the_opening() {
+        let Some(mkv) = make(
+            "late.mkv",
+            &[
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=320x240:rate=25:duration=2",
+                "-c:v",
+                "mpeg2video",
+            ],
+        ) else {
+            return;
+        };
+        let srt = b"1\n00:00:00,500 --> 00:00:02,500\nLATE\n\n".to_vec();
+        let mut late = sub(serve_slowly(srt, Duration::from_millis(500)), "fra", vec![]);
+        late.default = true;
+        let opened = Instant::now();
+        let media = Media::open(&mkv, true).unwrap();
+        let mut p = Pipeline::container(media, &[late], Arc::new(|| false));
+        assert!(
+            opened.elapsed() < Duration::from_millis(400),
+            "the opening didn't wait"
+        );
+        assert!(p.tracks().iter().all(|t| t.audio), "not there yet");
+        let until = Instant::now() + Duration::from_secs(10);
+        while !p.poll_late() {
+            assert!(Instant::now() < until, "never came");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let told = p.take_subtitles().expect("the list is told");
+        assert_eq!(told.len(), 1);
+        assert_eq!(p.selected().1, Some(told[0].id), "the default one shows");
+        assert!(!p.poll_late(), "once");
     }
 
     #[test]
