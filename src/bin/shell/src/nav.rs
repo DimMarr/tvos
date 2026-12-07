@@ -147,6 +147,9 @@ pub struct Counts {
     pub player_buttons: Vec<PlayerButton>,
     /// Rows of the player's open list panel (audio, subtitles, chapters).
     pub player_rows: usize,
+    /// The player shows a Skip button (an intro, the credits): OK on the
+    /// progress bar presses it.
+    pub player_skip: bool,
     /// The on-screen keyboard's current rows (they change with the page).
     pub keyboard: Vec<Vec<keyboard::Cap>>,
 }
@@ -198,6 +201,8 @@ pub enum Effect {
     PowerButton,
     /// Show the player controls overlay.
     PlayerControls,
+    /// OK on the Skip button: past the intro, recap, credits...
+    SkipSegment,
     /// Open this button's panel (the shell focuses the row in use,
     /// `open_player_panel`).
     PlayerPanel(PlayerButton),
@@ -926,6 +931,8 @@ impl Nav {
                     vec![Effect::PlayerPanel(PlayerButton::Subtitles)]
                 }
                 Action::Back | Action::Stop => vec![Effect::StopPlayback],
+                // The Skip button has the focus while it shows.
+                Action::Ok if c.player_skip => vec![Effect::SkipSegment],
                 Action::Ok => vec![Effect::PlayPause],
                 Action::Left | Action::Rewind => vec![Effect::Seek(-10_000)],
                 Action::Right | Action::FastForward => vec![Effect::Seek(30_000)],
@@ -1028,6 +1035,7 @@ mod tests {
                 PlayerButton::Info,
             ],
             player_rows: 4,
+            player_skip: false,
             keyboard: keyboard::rows(keyboard::Page::Letters, false),
         }
     }
@@ -1197,6 +1205,33 @@ mod tests {
         n.open_player_panel(PlayerButton::Audio, 0);
         assert_eq!(n.handle(Action::Pause, &c), vec![Effect::Pause]);
         assert_eq!(n.handle(Action::Play, &c), vec![Effect::Play]);
+    }
+
+    #[test]
+    fn ok_presses_the_skip_button_while_it_shows() {
+        let skip = Counts {
+            player_skip: true,
+            ..counts()
+        };
+        let mut n = booted();
+        n.open_player();
+        assert_eq!(n.handle(Action::Ok, &skip), vec![Effect::SkipSegment]);
+        // The other keys do as always.
+        assert_eq!(n.handle(Action::PlayPause, &skip), vec![Effect::PlayPause]);
+        assert_eq!(n.handle(Action::Right, &skip), vec![Effect::Seek(30_000)]);
+        assert_eq!(n.handle(Action::Back, &skip), vec![Effect::StopPlayback]);
+        n.open_player();
+        // On the buttons, OK opens their panel.
+        n.handle(Action::Up, &skip);
+        assert!(n.player_button.is_some());
+        assert!(matches!(
+            n.handle(Action::Ok, &skip)[..],
+            [Effect::PlayerPanel(_)]
+        ));
+        // Gone, OK plays or pauses again.
+        let mut n = booted();
+        n.open_player();
+        assert_eq!(n.handle(Action::Ok, &counts()), vec![Effect::PlayPause]);
     }
 
     #[test]

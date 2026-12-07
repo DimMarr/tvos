@@ -141,6 +141,25 @@ fn player_buttons_follow_what_the_app_gave() {
 }
 
 #[test]
+fn the_skip_button_shows_in_a_segment_focused_on_the_bar() {
+    // In the intro, on the progress bar: "Skip intro" at the bottom right
+    // above the controls, white (OK presses it).
+    let p = render("skip", "skip-demo");
+    assert_eq!(pixel(&p, 1636, 720), FOCUS, "focused Skip button");
+    // On the buttons, it's still there, not focused.
+    let p = render("skip-up", "skip-demo up wait:300");
+    assert_ne!(pixel(&p, 1636, 720), FOCUS);
+    assert_ne!(
+        pixel(&p, 1636, 720),
+        pixel(&p, 1500, 720),
+        "a pill, not the video"
+    );
+    // No segment, no button.
+    let p = render("skip-none", "player-demo-bare");
+    assert_eq!(pixel(&p, 1636, 720), pixel(&p, 1500, 720));
+}
+
+#[test]
 fn holding_ok_on_a_tile_takes_it_off_home() {
     // Hold OK on Files: its options; Remove from Home.
     let p = render("home-remove", "boot hold down ok");

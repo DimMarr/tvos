@@ -8,8 +8,8 @@ use crate::apps::process::{Running, Start};
 use crate::apps::Registry;
 use crate::{HomeCard, HomeRow};
 use tvos_ipc::app::{
-    AppInfo, AppRequest, ChannelKind, PlayRequest, PlaybackProgress, PlaybackResult, Preferences,
-    TextRequest, Tone,
+    AppInfo, AppRequest, ChannelKind, PlayRequest, PlaySubtitle, PlaybackProgress, PlaybackResult,
+    Preferences, TextRequest, Tone,
 };
 
 /// Card pictures on Home: 16:9, at their size on the stage.
@@ -527,6 +527,18 @@ impl Shell {
             },
             p.chapters.len()
         );
+        log::info!(
+            "player: the app gave {} subtitle files, {} segments",
+            p.subtitles.len(),
+            p.segments.len()
+        );
+        // Its subtitle files come from where the title does, with the same
+        // credentials.
+        let subtitles = p
+            .subtitles
+            .iter()
+            .map(|s| subtitle_spec(s, &p.headers))
+            .collect();
         // A file URI is escaped (`%20`); the player opens the path as it is.
         let url = match tvos_app::uri::file_path(&p.url) {
             Some(path) => format!("file://{}", path.display()),
@@ -535,12 +547,14 @@ impl Shell {
         if !self.start_playback(
             url,
             p.headers,
+            subtitles,
             p.start_ms,
             NowPlaying {
                 title: p.title,
                 subtitle: p.subtitle,
                 about: p.about,
                 chapters: p.chapters,
+                segments: p.segments,
             },
         ) {
             self.playback_ended(false, Some("The player service isn't running".into()));
@@ -791,4 +805,61 @@ pub(super) fn fill_picture(
         cw,
         ch,
     ))
+}
+
+/// An app's subtitle file, for the playback: an escaped file URI is opened
+/// as a path, a server is sent the title's `headers` (credentials).
+fn subtitle_spec(s: &PlaySubtitle, headers: &[(String, String)]) -> SubtitleSpec {
+    let uri = match tvos_app::uri::file_path(&s.url) {
+        Some(path) => format!("file://{}", path.display()),
+        None => s.url.clone(),
+    };
+    let remote = uri.starts_with("http://") || uri.starts_with("https://");
+    let some = |v: &str| (!v.is_empty()).then(|| v.to_string());
+    SubtitleSpec {
+        source: SourceSpec {
+            headers: if remote { headers.to_vec() } else { vec![] },
+            format: s.format.clone(),
+            ..SourceSpec::new(uri)
+        },
+        language: some(&s.language),
+        title: some(&s.title),
+        default: s.default,
+        forced: s.forced,
+        hearing_impaired: false,
+        audio: vec![],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn subtitle_files_get_the_credentials_of_a_server_only() {
+        let h = vec![("Authorization".to_string(), "t".to_string())];
+        let web = subtitle_spec(
+            &PlaySubtitle {
+                url: "https://nas/Videos/1/Subtitles/3/Stream.srt".into(),
+                language: "fre".into(),
+                forced: true,
+                ..Default::default()
+            },
+            &h,
+        );
+        assert_eq!(web.source.headers, h);
+        assert_eq!(
+            (web.language.as_deref(), web.title, web.forced),
+            (Some("fre"), None, true)
+        );
+        let file = subtitle_spec(
+            &PlaySubtitle {
+                url: "file:///media/A%20film.srt".into(),
+                ..Default::default()
+            },
+            &h,
+        );
+        assert!(file.source.headers.is_empty());
+        assert_eq!(file.source.uri, "file:///media/A film.srt");
+    }
 }

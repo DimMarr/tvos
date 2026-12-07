@@ -36,7 +36,7 @@ app can add them later.
 
 | Focus | Up / Down | Left / Right | OK | Back |
 |---|---|---|---|---|
-| Progress bar | Up: buttons (the first) · Down: controls up | seek −10 s / +30 s | play / pause | stop |
+| Progress bar | Up: buttons (the first) · Down: controls up | seek −10 s / +30 s | play / pause (Skip, while it shows) | stop |
 | Buttons | Down: progress bar | next button | open its panel | progress bar |
 | Panel | choose a row / scroll | the next button's panel | pick (lists) | close (back to its button) |
 
@@ -44,6 +44,14 @@ Play, Pause and Play/Pause work everywhere. Menu goes to the buttons (it
 used to open the audio and subtitle list); the remote's Info key opens
 Info and its Subtitle key opens Subtitles, from anywhere, and close them
 again. The controls stay up while a button or panel has the focus.
+
+**Skip.** While a segment the app gave plays (`PlayRequest::segments`:
+an intro, a recap, the credits...), a *Skip intro* button shows at the
+bottom right, above the controls when they're up. It has the focus while
+the progress bar does, so OK skips instead of pausing; the other keys do
+what they always do. It goes at the segment's end or after 8 s, and
+comes back with the controls, but not over an open panel. It fades like
+a panel (not with Reduce motion).
 
 **Why.** One list per kind of track is shorter to read than the former
 "Audio & subtitles" list, chapters need a place, and a panel next to its

@@ -114,6 +114,9 @@ export component AppWindow inherits Window {
     in property <image> player-about-poster;
     in property <bool> player-about-has-poster;
     in property <int> player-scroll;
+    // The Skip button's words ("Skip intro"; empty: none), and its focus.
+    in property <string> player-skip;
+    in property <bool> player-skip-focused;
 
     in property <string> kb-title;
     in property <string> kb-subtitle;
@@ -253,6 +256,8 @@ export component AppWindow inherits Window {
                 about-poster: root.player-about-poster;
                 about-has-poster: root.player-about-has-poster;
                 scroll: root.player-scroll;
+                skip: root.player-skip;
+                skip-focused: root.player-skip-focused;
             }
         }
 

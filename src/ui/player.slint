@@ -293,6 +293,46 @@ component Badge inherits Rectangle {
     }
 }
 
+// "Skip intro": a pill at the bottom right, white while it has the focus
+// (OK presses it). It shows and goes like a panel.
+component SkipButton {
+    in property <string> text;
+    in property <bool> focused;
+    property <bool> shown: root.text != "";
+    // The words of the last one, kept while it fades out.
+    property <string> last: "";
+    changed text => {
+        if (root.text != "") {
+            root.last = root.text;
+        }
+    }
+    init => {
+        root.last = root.text;
+    }
+    width: label.preferred-width + 72px;
+    height: 72px;
+    opacity: root.shown ? 1 : 0;
+    visible: self.opacity > 0;
+    animate opacity { duration: root.shown ? Theme.panel-in : Theme.panel-out; easing: Theme.ease; }
+    Rectangle {
+        border-radius: self.height / 2;
+        background: root.focused ? Theme.focus : Theme.surface-1.with-alpha(0.94);
+        border-width: root.focused ? 0px : 1px;
+        border-color: Theme.line;
+        drop-shadow-blur: 32px;
+        drop-shadow-color: #00000080;
+    }
+    label := Text {
+        text: root.last;
+        vertical-alignment: center;
+        horizontal-alignment: center;
+        color: root.focused ? Theme.ground : Theme.text;
+        font-family: Theme.ui-font;
+        font-size: 28px;
+        font-weight: 600;
+    }
+}
+
 export component PlayerScreen {
     in property <string> title;
     in property <string> subtitle;
@@ -326,6 +366,9 @@ export component PlayerScreen {
     in property <bool> about-has-poster;
     // Info and About: how far they're scrolled.
     in property <int> scroll;
+    // The Skip button's words (empty: none) and whether it has the focus.
+    in property <string> skip;
+    in property <bool> skip-focused;
     width: 1920px;
     height: 1080px;
 
@@ -500,5 +543,14 @@ export component PlayerScreen {
             x: Theme.margin-x;
             y: Layout.panel-bottom - self.height;
         }
+    }
+
+    // Above the controls when they're up, else where they'd be.
+    SkipButton {
+        text: root.skip;
+        focused: root.skip-focused;
+        x: Layout.right - self.width;
+        y: root.controls ? Layout.panel-bottom - self.height : Layout.bar-y - self.height / 2;
+        animate y { duration: Theme.panel-in; easing: Theme.ease; }
     }
 }

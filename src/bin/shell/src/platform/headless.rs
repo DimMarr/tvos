@@ -330,7 +330,7 @@ pub fn run(script: &str, connect: bool) {
         } else if step == "player-demo" || step == "info-demo" {
             // A title paused with its controls up; `info-demo` opens its
             // Info panel too.
-            demo_player(true);
+            demo_player(true, vec![]);
             if step == "info-demo" {
                 with_shell(|s| s.action(tvos_ipc::Action::Info));
             }
@@ -345,7 +345,18 @@ pub fn run(script: &str, connect: bool) {
             advance(400);
         } else if step == "player-demo-bare" {
             // The same title from an app that gave no About nor chapters.
-            demo_player(false);
+            demo_player(false, vec![]);
+            advance(400);
+        } else if step == "skip-demo" {
+            // The same title in its intro: the Skip button shows, focused.
+            demo_player(
+                false,
+                vec![tvos_ipc::app::PlaySegment {
+                    kind: tvos_ipc::app::SegmentKind::Intro,
+                    start_ms: 700_000,
+                    end_ms: 790_000,
+                }],
+            );
             advance(400);
         } else if step == "tracks" {
             // The remote's Subtitle key.
@@ -671,7 +682,7 @@ pub fn run(script: &str, connect: bool) {
 
 /// The player screen with its information panel, as for a 4K HDR10 film
 /// with DTS-HD on a receiver, decoded on the GPU.
-fn demo_player(app_details: bool) {
+fn demo_player(app_details: bool, segments: Vec<tvos_ipc::app::PlaySegment>) {
     use tvos_ipc::*;
     fn track(
         index: usize,
@@ -847,6 +858,7 @@ fn demo_player(app_details: bool) {
             "",
             about,
             chapters,
+            segments,
             info,
             stats,
             "Switched to 23.976 Hz",
