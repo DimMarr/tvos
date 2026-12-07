@@ -532,12 +532,11 @@ impl Shell {
             p.subtitles.len(),
             p.segments.len()
         );
-        // Its subtitle files come from where the title does, with the same
-        // credentials.
+        // Its subtitle files: the title's credentials go only to its server.
         let subtitles = p
             .subtitles
             .iter()
-            .map(|s| subtitle_spec(s, &p.headers))
+            .map(|s| subtitle_spec(s, &p.url, &p.headers))
             .collect();
         // A file URI is escaped (`%20`); the player opens the path as it is.
         let url = match tvos_app::uri::file_path(&p.url) {
@@ -807,18 +806,43 @@ pub(super) fn fill_picture(
     ))
 }
 
+/// The scheme, host and port of an `http(s)` URL (lowercase, the port
+/// filled in).
+fn origin(url: &str) -> Option<(String, String, u16)> {
+    let (scheme, rest) = url.split_once("://")?;
+    let scheme = scheme.to_ascii_lowercase();
+    let default = match scheme.as_str() {
+        "http" => 80,
+        "https" => 443,
+        _ => return None,
+    };
+    let authority = rest.split(['/', '?', '#']).next()?;
+    let host_port = authority.rsplit('@').next()?.to_ascii_lowercase();
+    // "[::1]:8096", "nas:8096", "nas".
+    let (host, port) = match host_port.rsplit_once(':') {
+        Some((h, p)) if !p.contains(']') => (h.to_string(), p.parse().ok()?),
+        _ => (host_port.clone(), default),
+    };
+    (!host.is_empty()).then_some((scheme, host, port))
+}
+
 /// An app's subtitle file, for the playback: an escaped file URI is opened
-/// as a path, a server is sent the title's `headers` (credentials).
-fn subtitle_spec(s: &PlaySubtitle, headers: &[(String, String)]) -> SubtitleSpec {
+/// as a path; the title's `headers` (credentials) go with it only if it is
+/// on the title's server (`title_url`'s scheme, host and port).
+fn subtitle_spec(s: &PlaySubtitle, title_url: &str, headers: &[(String, String)]) -> SubtitleSpec {
     let uri = match tvos_app::uri::file_path(&s.url) {
         Some(path) => format!("file://{}", path.display()),
         None => s.url.clone(),
     };
-    let remote = uri.starts_with("http://") || uri.starts_with("https://");
+    let same_server = origin(&uri).is_some_and(|o| Some(o) == origin(title_url));
     let some = |v: &str| (!v.is_empty()).then(|| v.to_string());
     SubtitleSpec {
         source: SourceSpec {
-            headers: if remote { headers.to_vec() } else { vec![] },
+            headers: if same_server {
+                headers.to_vec()
+            } else {
+                vec![]
+            },
             format: s.format.clone(),
             ..SourceSpec::new(uri)
         },
@@ -836,15 +860,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn subtitle_files_get_the_credentials_of_a_server_only() {
+    fn subtitle_files_get_the_credentials_of_the_titles_server_only() {
         let h = vec![("Authorization".to_string(), "t".to_string())];
+        let title = "https://nas/Videos/1/stream?static=true";
         let web = subtitle_spec(
             &PlaySubtitle {
-                url: "https://nas/Videos/1/Subtitles/3/Stream.srt".into(),
+                url: "HTTPS://NAS:443/Videos/1/Subtitles/3/Stream.srt".into(),
                 language: "fre".into(),
                 forced: true,
                 ..Default::default()
             },
+            title,
             &h,
         );
         assert_eq!(web.source.headers, h);
@@ -857,9 +883,33 @@ mod tests {
                 url: "file:///media/A%20film.srt".into(),
                 ..Default::default()
             },
+            title,
             &h,
         );
         assert!(file.source.headers.is_empty());
         assert_eq!(file.source.uri, "file:///media/A film.srt");
+        // Another server, scheme or port: no credentials.
+        for url in [
+            "https://subs.example/a.srt",
+            "http://nas/a.srt",
+            "https://nas:8920/a.srt",
+            "https://nas.evil/a.srt",
+            "https://nas@evil/a.srt",
+        ] {
+            let other = subtitle_spec(
+                &PlaySubtitle {
+                    url: url.into(),
+                    ..Default::default()
+                },
+                title,
+                &h,
+            );
+            assert!(other.source.headers.is_empty(), "{url}");
+        }
+        assert_eq!(
+            origin("http://[::1]:8096/x"),
+            Some(("http".into(), "[::1]".into(), 8096))
+        );
+        assert_eq!(origin("http://[::1]/x").map(|o| o.2), Some(80));
     }
 }

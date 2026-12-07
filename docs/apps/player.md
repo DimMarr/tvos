@@ -73,12 +73,13 @@ subtitles: vec![PlaySubtitle {
 ```
 
 Text subtitles only (SRT, ASS, WebVTT), read whole: one that can't be
-read isn't offered. An `http(s)` one is fetched with the request's
-`headers`, while the title opens and starts (it doesn't wait for them,
-and they have 10 s in all): it comes into the panel a moment later. A
-`default` one is shown (when it comes, unless the viewer chose already).
-A `forced` one in the language of the sound is shown too, like a file's
-own forced track.
+read isn't offered. An `http(s)` one on the title's server (same scheme,
+host and port as `url`) is fetched with the request's `headers`, one
+elsewhere without them. Those on a server don't hold the title up: they
+are fetched while it opens (10 s for all of them) and come into the panel
+a moment after it starts. A `default` one is shown (when it comes, unless
+the viewer chose already). A `forced` one in the language of the sound
+is shown too, like a file's own forced track.
 
 ## Skipping the intro
 
