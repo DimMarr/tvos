@@ -1252,7 +1252,7 @@ impl Shell {
         ui.set_player_controls(shown);
         // The Skip button: focused while the progress bar has the focus.
         let skip = self.skip_segment();
-        ui.set_player_skip(skip.map_or("", |s| skip_label(s.kind)).into());
+        ui.set_player_skip(skip.and_then(|s| skip_label(s.kind)).unwrap_or("").into());
         ui.set_player_skip_focused(skip.is_some() && self.nav.player_button.is_none());
         self.sync_player_time(ui, shown);
     }

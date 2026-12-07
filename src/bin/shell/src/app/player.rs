@@ -22,15 +22,16 @@ const SKIP_SHOWN: Duration = Duration::from_secs(8);
 /// skipping it ends the title.
 const SKIP_TO_END: u64 = 3_000;
 
-/// What the Skip button says.
-pub(super) fn skip_label(kind: SegmentKind) -> &'static str {
-    match kind {
+/// What the Skip button says; None: no button for that kind.
+pub(super) fn skip_label(kind: SegmentKind) -> Option<&'static str> {
+    Some(match kind {
         SegmentKind::Intro => "Skip intro",
         SegmentKind::Recap => "Skip recap",
         SegmentKind::Preview => "Skip preview",
         SegmentKind::Outro => "Skip credits",
         SegmentKind::Commercial => "Skip ad",
-    }
+        SegmentKind::Other => return None,
+    })
 }
 
 /// The segment playing at `position_ms`, and its place in `segments`.
@@ -42,7 +43,9 @@ pub(super) fn segment_at(
         .iter()
         .copied()
         .enumerate()
-        .find(|(_, s)| s.start_ms <= position_ms && position_ms < s.end_ms)
+        .find(|(_, s)| {
+            s.kind != SegmentKind::Other && s.start_ms <= position_ms && position_ms < s.end_ms
+        })
 }
 
 /// The About panel's poster: 2:3, at its size on the stage.
@@ -907,7 +910,11 @@ mod tests {
             segment_at(&segs, 1_250_000).map(|s| s.1.kind),
             Some(SegmentKind::Outro)
         );
-        assert_eq!(skip_label(SegmentKind::Outro), "Skip credits");
-        assert_eq!(skip_label(SegmentKind::Commercial), "Skip ad");
+        assert_eq!(skip_label(SegmentKind::Outro), Some("Skip credits"));
+        assert_eq!(skip_label(SegmentKind::Commercial), Some("Skip ad"));
+        // A kind this version doesn't know: no button.
+        let other = [seg(SegmentKind::Other, 0, 30_000)];
+        assert_eq!(segment_at(&other, 10_000), None);
+        assert_eq!(skip_label(SegmentKind::Other), None);
     }
 }

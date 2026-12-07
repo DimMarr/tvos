@@ -172,6 +172,9 @@ pub enum SegmentKind {
     Outro,
     /// "Skip ad".
     Commercial,
+    /// A kind this version doesn't know (a newer app's): no button.
+    #[serde(other)]
+    Other,
 }
 
 /// What a title is, as the player's About panel shows it (decision 0026).
@@ -738,6 +741,12 @@ mod tests {
         let s: PlaySegment =
             serde_json::from_str(r#"{"kind":"outro","start_ms":1,"end_ms":2}"#).unwrap();
         assert_eq!(s.kind, SegmentKind::Outro);
+        // A kind from a newer app is read, as one without a button.
+        let p: PlayRequest = serde_json::from_str(
+            r#"{"url":"x","title":"A","segments":[{"kind":"unknown","start_ms":1,"end_ms":2}]}"#,
+        )
+        .unwrap();
+        assert_eq!(p.segments[0].kind, SegmentKind::Other);
         let t: TextRequest = serde_json::from_str(r#"{"id":1,"title":"Name"}"#).unwrap();
         assert_eq!(t.layout, TextLayout::Text);
         assert!(!serde_json::to_string(&t).unwrap().contains("layout"));
