@@ -147,8 +147,9 @@ pub struct Counts {
     pub player_buttons: Vec<PlayerButton>,
     /// Rows of the player's open list panel (audio, subtitles, chapters).
     pub player_rows: usize,
-    /// The player shows a Skip button (an intro, the credits): OK on the
-    /// progress bar presses it.
+    /// The player's Skip button (an intro, the credits) has the focus: it
+    /// plays, in the button's first seconds. OK on the progress bar presses
+    /// it.
     pub player_skip: bool,
     /// The on-screen keyboard's current rows (they change with the page).
     pub keyboard: Vec<Vec<keyboard::Cap>>,

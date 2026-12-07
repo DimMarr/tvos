@@ -485,7 +485,7 @@ impl Shell {
                 Some(b) if self.nav.player_panel => self.panel_lines(b).len(),
                 _ => 0,
             },
-            player_skip: self.skip_segment().is_some(),
+            player_skip: self.skip_ready(),
             keyboard: self.keyboard.rows(),
         }
     }
@@ -1253,7 +1253,9 @@ impl Shell {
         // The Skip button: focused while the progress bar has the focus.
         let skip = self.skip_segment();
         ui.set_player_skip(skip.and_then(|s| skip_label(s.kind)).unwrap_or("").into());
-        ui.set_player_skip_focused(skip.is_some() && self.nav.player_button.is_none());
+        ui.set_player_skip_focused(
+            skip.is_some() && self.skip_ready() && self.nav.player_button.is_none(),
+        );
         self.sync_player_time(ui, shown);
     }
 

@@ -94,10 +94,12 @@ segments: vec![
 
 While one plays, a button at the bottom right says *Skip intro* (`Intro`),
 *Skip recap* (`Recap`), *Skip preview* (`Preview`), *Skip credits*
-(`Outro`) or *Skip ad* (`Commercial`). It has the focus while the
+(`Outro`) or *Skip ad* (`Commercial`); a kind the player doesn't know
+has none. For its first 8 s of playing it has the focus while the
 progress bar does: OK presses it and playback goes on from `end_ms`.
-It goes at the segment's end, or after 8 s, and comes back with the
-controls. A segment that ends at the end of the title (within 3 s) ends
+Then it goes, and comes back with the controls, not focused (OK plays or
+pauses, as always); paused, it isn't focused either. It goes at the
+segment's end too. A segment that ends at the end of the title (within 3 s) ends
 it: the app gets `finished: true`.
 
 Only the app on screen can play. While the player is up the app gets

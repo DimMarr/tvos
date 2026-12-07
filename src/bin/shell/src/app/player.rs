@@ -39,13 +39,9 @@ pub(super) fn segment_at(
     segments: &[PlaySegment],
     position_ms: u64,
 ) -> Option<(usize, PlaySegment)> {
-    segments
-        .iter()
-        .copied()
-        .enumerate()
-        .find(|(_, s)| {
-            s.kind != SegmentKind::Other && s.start_ms <= position_ms && position_ms < s.end_ms
-        })
+    segments.iter().copied().enumerate().find(|(_, s)| {
+        s.kind != SegmentKind::Other && s.start_ms <= position_ms && position_ms < s.end_ms
+    })
 }
 
 /// The About panel's poster: 2:3, at its size on the stage.
@@ -201,27 +197,49 @@ impl Shell {
         true
     }
 
-    /// The segment whose Skip button shows now: one plays, no panel is
-    /// open, and it began less than `SKIP_SHOWN` ago or the controls are up.
-    pub(super) fn skip_segment(&self) -> Option<PlaySegment> {
+    /// The segment at the playhead, and whether its Skip button is in its
+    /// own window: it plays, and the segment began playing less than
+    /// `SKIP_SHOWN` ago (the window starts only once it plays).
+    fn skip_state(&self) -> Option<(PlaySegment, bool)> {
         let p = &self.player;
-        let now = p.now.as_ref()?;
-        let Some((i, seg)) = segment_at(&now.segments, p.position_ms)
+        let found = p
+            .now
+            .as_ref()
             .filter(|_| self.nav.screen == Screen::Player && p.info.is_some())
-        else {
+            .and_then(|n| segment_at(&n.segments, p.position_ms));
+        let Some((i, seg)) = found else {
             p.skip_seen.set(None);
             return None;
         };
+        let playing = p.state == Some(PlaybackState::Playing);
         let since = match p.skip_seen.get() {
-            Some((j, t)) if j == i => t,
-            _ => {
+            Some((j, t)) if j == i => Some(t),
+            _ if playing => {
                 let t = Instant::now();
                 p.skip_seen.set(Some((i, t)));
-                t
+                Some(t)
+            }
+            _ => {
+                p.skip_seen.set(None);
+                None
             }
         };
-        let shown = Instant::now() < since + SKIP_SHOWN || self.player_controls_shown();
-        (shown && !self.nav.player_panel).then_some(seg)
+        let window = playing && since.is_some_and(|t| Instant::now() < t + SKIP_SHOWN);
+        Some((seg, window))
+    }
+
+    /// The segment whose Skip button shows now: in its own window, or with
+    /// the controls up; never over an open panel.
+    pub(super) fn skip_segment(&self) -> Option<PlaySegment> {
+        let (seg, window) = self.skip_state()?;
+        (!self.nav.player_panel && (window || self.player_controls_shown())).then_some(seg)
+    }
+
+    /// OK on the progress bar presses the Skip button: only in its own
+    /// window. Shown only because the controls are up (paused, a key
+    /// pressed later), it isn't focused and OK plays or pauses.
+    pub(super) fn skip_ready(&self) -> bool {
+        !self.nav.player_panel && self.skip_state().is_some_and(|(_, window)| window)
     }
 
     /// When the Skip button goes by itself (the controls down).
@@ -232,7 +250,7 @@ impl Shell {
     /// OK on the Skip button: to the segment's end; one that runs to the
     /// end of the title ends it, as if played to the end.
     pub(super) fn skip(&mut self) {
-        let Some(seg) = self.skip_segment() else {
+        let Some(seg) = self.skip_segment().filter(|_| self.skip_ready()) else {
             return;
         };
         let duration = self.player.info.as_ref().map_or(0, |i| i.duration_ms);

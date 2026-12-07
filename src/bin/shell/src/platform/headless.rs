@@ -347,8 +347,9 @@ pub fn run(script: &str, connect: bool) {
             // The same title from an app that gave no About nor chapters.
             demo_player(false, vec![]);
             advance(400);
-        } else if step == "skip-demo" {
-            // The same title in its intro: the Skip button shows, focused.
+        } else if step == "skip-demo" || step == "skip-demo-paused" {
+            // The same title in its intro: playing, the Skip button shows,
+            // focused; paused, it shows with the controls, not focused.
             demo_player(
                 false,
                 vec![tvos_ipc::app::PlaySegment {
@@ -357,6 +358,15 @@ pub fn run(script: &str, connect: bool) {
                     end_ms: 790_000,
                 }],
             );
+            if step == "skip-demo" {
+                with_shell(|s| {
+                    s.update(services::Update::Player(Box::new(
+                        tvos_ipc::PlayerEvent::State {
+                            state: tvos_ipc::PlaybackState::Playing,
+                        },
+                    )))
+                });
+            }
             advance(400);
         } else if step == "tracks" {
             // The remote's Subtitle key.

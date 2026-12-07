@@ -47,10 +47,12 @@ again. The controls stay up while a button or panel has the focus.
 
 **Skip.** While a segment the app gave plays (`PlayRequest::segments`:
 an intro, a recap, the credits...), a *Skip intro* button shows at the
-bottom right, above the controls when they're up. It has the focus while
-the progress bar does, so OK skips instead of pausing; the other keys do
-what they always do. It goes at the segment's end or after 8 s, and
-comes back with the controls, but not over an open panel. It fades like
+bottom right, above the controls when they're up. For the first 8 s the
+segment plays, it has the focus while the progress bar does, so OK skips
+instead of pausing; the other keys do what they always do. Then it goes,
+and comes back with the controls but not focused, so OK pauses or
+resumes as always (paused, it isn't focused either: OK resumes). It goes
+at the segment's end, and never shows over an open panel. It fades like
 a panel (not with Reduce motion).
 
 **Why.** One list per kind of track is shorter to read than the former
