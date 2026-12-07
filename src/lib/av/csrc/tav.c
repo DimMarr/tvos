@@ -354,6 +354,8 @@ tav *tav_open_ex(const char *url, const struct tav_io *io, const struct tav_open
     }
     t->vi = t->ai = t->si = -1;
     t->skip_until = AV_NOPTS_VALUE;
+    /* The stream whose decoder couldn't be opened: named in the error. */
+    int failed = -1;
     int r = io ? io_open(t, io) : 0;
     if (r < 0)
         goto fail;
@@ -401,10 +403,14 @@ tav *tav_open_ex(const char *url, const struct tav_io *io, const struct tav_open
         if (t->synth_fps.num <= 0 || t->synth_fps.den <= 0)
             t->synth_fps = (AVRational){25, 1};
     }
-    if (t->vi >= 0 && (r = open_decoder(t, t->vi, &t->vdec, hwaccel)) < 0)
+    if (t->vi >= 0 && (r = open_decoder(t, t->vi, &t->vdec, hwaccel)) < 0) {
+        failed = t->vi;
         goto fail;
-    if (t->ai >= 0 && (r = open_decoder(t, t->ai, &t->adec, 0)) < 0)
+    }
+    if (t->ai >= 0 && (r = open_decoder(t, t->ai, &t->adec, 0)) < 0) {
+        failed = t->ai;
         goto fail;
+    }
     for (unsigned i = 0; i < t->fmt->nb_streams; i++)
         if ((int)i != t->vi && (int)i != t->ai)
             t->fmt->streams[i]->discard = AVDISCARD_ALL;
@@ -433,7 +439,14 @@ tav *tav_open_ex(const char *url, const struct tav_io *io, const struct tav_open
     probe_hdr_metadata(t);
     return t;
 fail:
-    err_str(r, err, errlen);
+    if (r == AVERROR_DECODER_NOT_FOUND && failed >= 0 && err && errlen > 0) {
+        /* "no audio decoder for dts": what can't be played, not just why. */
+        const AVCodecParameters *p = t->fmt->streams[failed]->codecpar;
+        snprintf(err, errlen, "no %s decoder for %s", av_get_media_type_string(p->codec_type),
+                 p->codec_id == AV_CODEC_ID_NONE ? "an unknown codec" : avcodec_get_name(p->codec_id));
+    } else {
+        err_str(r, err, errlen);
+    }
     tav_close(t);
     return NULL;
 }
