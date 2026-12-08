@@ -178,13 +178,13 @@ def install_jellyfin(q):
     time.sleep(3)
     q.shot("08d-store")
     q.key("ret")  # Jellyfin, the official repository's first app
-    check(wait_re(r"store: tvos\.jellyfin: latest release \S+", 30, at), "App Store: Jellyfin's latest release found")
+    check(wait_re(r"store: dev\.dimmarr\.jellyfin: latest release \S+", 30, at), "App Store: Jellyfin's latest release found")
     time.sleep(0.5)
     q.shot("08d2-store-jellyfin")
     q.key("ret")  # Install
     check(wait_for("store: Install dev.dimmarr.jellyfin", 5, at), "App Store: installing Jellyfin")
     check(wait_for("store: Install dev.dimmarr.jellyfin: done", 180, at), "App Store: Jellyfin downloaded, checked and unpacked")
-    check(wait_re(r"apps: \d+ \(.*tvos\.jellyfin", 10, at), "the shell read the apps again: Jellyfin is one")
+    check(wait_re(r"apps: \d+ \(.*dev\.dimmarr\.jellyfin", 10, at), "the shell read the apps again: Jellyfin is one")
     time.sleep(1)
     q.shot("08e-store-installed")
     q.key("esc", "esc")
