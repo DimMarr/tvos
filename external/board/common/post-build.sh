@@ -21,3 +21,10 @@ rmdir "$TARGET_DIR/etc/init.d" 2>/dev/null || true
 # tvos-init must be PID 1.
 test -x "$TARGET_DIR/usr/bin/tvos-init"
 test -L "$TARGET_DIR/sbin/init"
+
+# Live variant (configs/live.fragment): the kernel runs /init from its
+# initramfs. Point it at tvos-init, or Buildroot's cpio step puts a shell
+# script there that release images (no shell) can't run.
+if grep -qx 'BR2_TARGET_ROOTFS_INITRAMFS=y' "${BR2_CONFIG:?}"; then
+    ln -sfn sbin/init "$TARGET_DIR/init"
+fi

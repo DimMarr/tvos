@@ -41,8 +41,9 @@ screenshots: build
     src/target/debug/tvos-settings --headless --script \
       "tv net-demo audio-demo apps-demo shot:shots/settings-display.png left down down down down right shot:shots/settings-apps.png"
 
-# Configure a board's Buildroot output directory: qemu, amd, intel, or a
-# development variant (amd-dev, intel-dev).
+# Configure a board's Buildroot output directory: qemu, amd, intel, a
+# development variant (amd-dev, intel-dev), or a live one that also makes
+# a tvos.iso for Ventoy (intel-live, intel-dev-live).
 configure board="qemu":
     tools/configure.sh {{board}}
 
@@ -55,10 +56,10 @@ configure board="qemu":
 image board="qemu":
     #!/bin/sh
     set -eu
-    base="{{board}}"; base="${base%-dev}"
+    base="{{board}}"; base="${base%-live}"; base="${base%-dev}"
     cfg=output/{{board}}/tvos.defconfig
     if [ ! -f output/{{board}}/.config ] || [ ! -f "$cfg" ] || \
-       [ -n "$(find external/configs/common.fragment external/configs/dev.fragment "external/configs/tvos_${base}_defconfig" \
+       [ -n "$(find external/configs/common.fragment external/configs/dev.fragment external/configs/live.fragment "external/configs/tvos_${base}_defconfig" \
                external/package/*/Config.in buildroot/Makefile -newer "$cfg" 2>/dev/null)" ]; then
         just configure {{board}}
     fi
@@ -127,6 +128,21 @@ efi-test board="intel":
 
 # Development images (logs on screen and saved on the data partition):
 # `just image intel-dev`, `just flash intel-dev /dev/sdX`.
+
+# Copy a live board's ISO (`just image intel-dev-live`) onto the mounted
+# Ventoy stick, as tvos-<board>.iso; Ventoy lists it at the next boot.
+ventoy board="intel-dev-live":
+    #!/bin/sh
+    set -eu
+    iso=output/{{board}}/images/tvos.iso
+    [ -f "$iso" ] || { echo "no $iso: build it with 'just image {{board}}' (a -live board)"; exit 1; }
+    dev=/dev/disk/by-label/Ventoy
+    [ -e "$dev" ] || { echo "no partition labelled 'Ventoy': plug the Ventoy stick in"; exit 1; }
+    mnt=$(findmnt -n -o TARGET --source "$dev" | head -n1 || true)
+    [ -n "$mnt" ] || { udisksctl mount -b "$dev" >/dev/null; mnt=$(findmnt -n -o TARGET --source "$dev" | head -n1); }
+    cp "$iso" "$mnt/tvos-{{board}}.iso"
+    sync -f "$mnt/tvos-{{board}}.iso"
+    echo "copied to $mnt/tvos-{{board}}.iso"
 
 # Write a board image to a disk, e.g. `just flash amd /dev/sdX`.
 flash board device:

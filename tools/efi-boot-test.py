@@ -10,6 +10,10 @@ Development images (-dev): their logs go to the screen and to the data
 partition, so the test also screenshots the framebuffer and reads
 /data/log back from the stick afterwards.
 
+Live images (-live, -dev-live): tvos.iso as a CD (as Ventoy presents it:
+a virtual CD-ROM booted through its El Torito EFI image), the root in RAM,
+no data partition (so nothing is read back afterwards).
+
 usage: tools/efi-boot-test.py <board> <out-dir>
 OVMF_CODE / OVMF_VARS select the firmware files (default: the first of
 Arch's, Debian's and Fedora's usual paths that exists).
@@ -19,12 +23,20 @@ import json, os, shutil, socket, subprocess, sys, time
 BOARD, OUT = sys.argv[1], sys.argv[2]
 IMAGES = os.path.join("output", BOARD, "images")
 HOST = os.path.join("output", BOARD, "host", "sbin")
-DEV = BOARD.endswith("-dev")
+LIVE = BOARD.endswith("-live")
+DEV = BOARD.removesuffix("-live").endswith("-dev")
 os.makedirs(OUT, exist_ok=True)
 SERIAL = os.path.join(OUT, "serial.log")
-DISK = os.path.join(OUT, "disk.img")   # a copy: the test never touches the build output
 QMP = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), f"tvos-efi-{BOARD}.sock")
-shutil.copy(os.path.join(IMAGES, "disk.img"), DISK)
+if LIVE:
+    # Read-only media: booted in place.
+    BOOT = ["-drive", f"file={os.path.join(IMAGES, 'tvos.iso')},if=none,id=cd,format=raw,media=cdrom,readonly=on",
+            "-device", "ide-cd,drive=cd,bootindex=0"]
+else:
+    DISK = os.path.join(OUT, "disk.img")   # a copy: the test never touches the build output
+    shutil.copy(os.path.join(IMAGES, "disk.img"), DISK)
+    BOOT = ["-drive", f"file={DISK},if=none,id=stick,format=raw",
+            "-device", "usb-storage,bus=xhci.0,drive=stick,bootindex=0"]
 
 
 def ovmf(env, candidates):
@@ -70,23 +82,29 @@ accel = ["-accel", "kvm", "-cpu", "host"] if os.access("/dev/kvm", os.W_OK) else
 if os.path.exists(QMP):
     os.remove(QMP)
 qemu = subprocess.Popen([
-    "qemu-system-x86_64", "-machine", "q35", *accel, "-smp", "2", "-m", "1024",
+    # A live root lives in RAM, next to the copy the kernel unpacked it from.
+    "qemu-system-x86_64", "-machine", "q35", *accel, "-smp", "2", "-m", "2048" if LIVE else "1024",
     "-drive", f"if=pflash,format=raw,readonly=on,file={OVMF_CODE}",
     "-drive", f"if=pflash,format=raw,file={OUT}/vars.fd",
     "-device", "qemu-xhci,id=xhci",
-    "-drive", f"file={DISK},if=none,id=stick,format=raw",
-    "-device", "usb-storage,bus=xhci.0,drive=stick,bootindex=0",
+    *BOOT,
     "-netdev", "user,id=n", "-device", "e1000e,netdev=n",
     "-vga", "std", "-display", "none",
     "-serial", f"file:{SERIAL}", "-monitor", "none", "-no-reboot",
     "-qmp", f"unix:{QMP},server=on,wait=off",
 ])
 try:
-    check(not wait_serial("Kernel panic", 8) and qemu.poll() is None, "no kernel panic (root found on the USB stick)")
+    root = "the initramfs root" if LIVE else "root found on the USB stick"
+    check(not wait_serial("Kernel panic", 15 if LIVE else 8) and qemu.poll() is None, f"no kernel panic ({root})")
+    if LIVE:
+        # Logged at KERN_INFO: release images (loglevel=3) only show it with
+        # the panic that would follow a missing /init.
+        check(not DEV or wait_serial("Run /init as init process", 20), "the kernel runs /init from its built-in root")
     if not DEV:
-        check(wait_serial("init info: TV OS init", 30), "tvos-init runs from the squashfs root on the stick")
+        check(wait_serial("init info: TV OS init", 30), f"tvos-init runs from {root}")
         check(wait_serial("netd info: eth0: 10.0.2.15", 30), "netd configured the Intel e1000e NIC over DHCP")
-        check(wait_serial('system disks ["sda"]', 10), "devd treats the boot stick as the system disk")
+        if not LIVE:
+            check(wait_serial('system disks ["sda"]', 10), "devd treats the boot stick as the system disk")
         check(wait_serial("no DRM device with a connected output", 10), "shell reports the missing GPU")
     else:
         check(wait_serial("simple-framebuffer", 10) or wait_serial("simpledrm", 10),
@@ -117,7 +135,7 @@ finally:
     qemu.kill()
     qemu.wait()
 
-if DEV:
+if DEV and not LIVE:
     # Read the logs back from the stick's data partition (GPT partition 3).
     table = json.loads(subprocess.run(["sfdisk", "-J", DISK], capture_output=True, text=True).stdout)
     part = table["partitiontable"]["partitions"][2]

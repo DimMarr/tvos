@@ -1,0 +1,9 @@
+# Live variant: appended last by tools/configure.sh for `<board>-live` and
+# `<board>-dev-live` (UEFI boards only). The whole root is built into the
+# kernel as an initramfs, so the one EFI binary boots with nothing else to
+# find: no rootfs or data partition. post-build.sh links /init to tvos-init
+# (no shell script before it); efi/post-image.sh wraps the kernel into
+# tvos.iso, which Ventoy (or a CD) boots under
+# UEFI. Settings go to a tmpfs unless a partition labelled `data` exists.
+BR2_TARGET_ROOTFS_INITRAMFS=y
+BR2_PACKAGE_HOST_XORRISO=y
