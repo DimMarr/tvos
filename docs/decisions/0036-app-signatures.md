@@ -41,6 +41,10 @@ MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE...
 - A box reads the keys from the repository the app was installed from and
   keeps a copy (`/data/appd/keys.json`) so launches don't need the network.
   The copy follows the repository on every refresh.
+- **A development install** (`matte-appctl install oci:<layout> --repo
+  <file>`) is checked with the keys of that file only, even when another
+  repository lists the same app: appd's `Install` takes the repository
+  to trust.
 - **Format 1 repositories** still load, with their apps installable through
   the old path only until phase 6.
 

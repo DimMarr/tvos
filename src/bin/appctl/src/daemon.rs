@@ -114,6 +114,7 @@ pub fn run(
         }
         "install" => {
             let reference = one()?;
+            let mut repository = None;
             if let Some(repo) = repo {
                 let text = std::fs::read_to_string(repo)
                     .map_err(|e| format!("{}: {e}", repo.display()))?;
@@ -125,14 +126,19 @@ pub fn run(
                     &mut c,
                     SET_REPOSITORY_KEYS,
                     &SetRepositoryKeys {
-                        repository: name,
+                        repository: name.clone(),
                         text,
                     },
                     &[],
                 )
                 .map_err(err)?;
+                repository = Some(name);
             }
-            rpc::send_call(&mut c, INSTALL, &Reference { reference }, true, &[]).map_err(err)?;
+            let install = Install {
+                reference,
+                repository,
+            };
+            rpc::send_call(&mut c, INSTALL, &install, true, &[]).map_err(err)?;
             loop {
                 let r: Reply<InstallReply> = rpc::recv_reply(&mut c).map_err(err)?;
                 if let (Some(d), Some(t)) = (r.parameters.downloaded, r.parameters.total) {

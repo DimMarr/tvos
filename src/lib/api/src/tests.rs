@@ -423,7 +423,14 @@ fn update_matches_its_idl() {
     let reply = StatusReply { status: full };
     check_method(&i, GET_STATUS, &Empty {}, &reply);
     check_method(&i, MONITOR, &Empty {}, &reply);
-    check_method(&i, SET_CHANNEL, &SetChannel { channel: Channel::Nightly }, &Empty {});
+    check_method(
+        &i,
+        SET_CHANNEL,
+        &SetChannel {
+            channel: Channel::Nightly,
+        },
+        &Empty {},
+    );
     for m in [CHECK, APPLY, REBOOT] {
         check_method(&i, m, &Empty {}, &Empty {});
     }
@@ -487,7 +494,10 @@ fn appd_matches_its_idl() {
     check_method(
         &i,
         INSTALL,
-        &r,
+        &Install {
+            reference: "r".into(),
+            repository: Some("file:/r.toml".into()),
+        },
         &InstallReply {
             app: Some(app.clone()),
             downloaded: Some(1),

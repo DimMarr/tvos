@@ -29,8 +29,10 @@ type Inspected (
 method Inspect(reference: string) -> (app: Inspected)
 
 # Install or update from an OCI reference. With "more", progress replies
-# (downloaded bytes) come first.
-method Install(reference: string) -> (app: ?App, downloaded: ?int, total: ?int)
+# (downloaded bytes) come first. "repository", a name given to
+# SetRepositoryKeys, is the only repository whose keys are tried (matte-appctl
+# --repo); without it, the first repository listing the app.
+method Install(reference: string, repository: ?string) -> (app: ?App, downloaded: ?int, total: ?int)
 
 method Uninstall(id: string) -> ()
 method ClearData(id: string) -> ()

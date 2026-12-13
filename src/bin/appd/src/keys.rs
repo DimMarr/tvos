@@ -42,21 +42,28 @@ impl Keys {
         self.save()
     }
 
-    /// The repository that lists `id` published at the OCI repository
-    /// `reference` points into. Trust follows the repository entry: an
-    /// artifact from elsewhere has no keys.
-    pub fn repository_for(&self, id: &str, reference: &str) -> Option<String> {
-        let repo_part = reference
-            .split('@')
-            .next()
-            .unwrap_or(reference)
+    /// The repository whose keys verify `id` installed from `reference`.
+    /// `chosen`, the one the caller named (`matte-appctl --repo`), is the
+    /// only one considered when given. Trust follows the repository entry:
+    /// a registry reference must point into the OCI repository the entry
+    /// publishes, so an artifact from elsewhere has no keys. A local OCI
+    /// layout (`oci:`, development) has nothing to match: any repository
+    /// listing the id.
+    pub fn repository_of(&self, id: &str, reference: &str, chosen: Option<&str>) -> Option<String> {
+        let local = reference.starts_with("oci:");
+        let base = reference.split('@').next().unwrap_or(reference);
+        let repo_part = base
             .rsplit_once(':')
             .filter(|(_, tag)| !tag.contains('/'))
-            .map(|(r, _)| r)
-            .unwrap_or(reference.split('@').next().unwrap_or(reference));
+            .map_or(base, |(r, _)| r);
         self.repositories
             .iter()
-            .find(|(_, ring)| ring.apps.get(id).is_some_and(|a| a.oci == repo_part))
+            .filter(|(name, _)| chosen.is_none_or(|c| c == name.as_str()))
+            .find(|(_, ring)| {
+                ring.apps
+                    .get(id)
+                    .is_some_and(|a| local || a.oci == repo_part)
+            })
             .map(|(name, _)| name.clone())
     }
 
@@ -70,15 +77,6 @@ impl Keys {
             Some(ring) => ring.usable(id),
             None => Err(trust::Error::NoKey(id.to_string())),
         }
-    }
-
-    /// For an install from a local OCI layout (development): any repository
-    /// listing the id. Registries always go through `repository_for`.
-    pub fn any_listing(&self, id: &str) -> Option<String> {
-        self.repositories
-            .iter()
-            .find(|(_, r)| r.apps.contains_key(id))
-            .map(|(n, _)| n.clone())
     }
 }
 
@@ -99,22 +97,51 @@ mod tests {
         let mut keys = Keys::load(&dir.join("keys.json"));
         keys.set("o/repo", &text).unwrap();
         assert_eq!(
-            keys.repository_for("com.a.app", "ghcr.io/o/a:1.0.0")
+            keys.repository_of("com.a.app", "ghcr.io/o/a:1.0.0", None)
                 .as_deref(),
             Some("o/repo")
         );
         assert_eq!(
-            keys.repository_for("com.a.app", "ghcr.io/o/a@sha256:00")
+            keys.repository_of("com.a.app", "ghcr.io/o/a@sha256:00", None)
                 .as_deref(),
             Some("o/repo")
         );
         assert_eq!(
-            keys.repository_for("com.a.app", "ghcr.io/evil/a:1.0.0"),
+            keys.repository_of("com.a.app", "ghcr.io/evil/a:1.0.0", None),
             None
         );
-        assert_eq!(keys.repository_for("com.b.app", "ghcr.io/o/a:1.0.0"), None);
+        assert_eq!(
+            keys.repository_of("com.b.app", "ghcr.io/o/a:1.0.0", None),
+            None
+        );
         assert!(keys.usable(Some("o/repo"), "com.a.app").is_ok());
         assert!(keys.usable(None, "com.a.app").is_err());
+        // A development repository listing the same app (a dev key):
+        // named, it is the one trusted, even though another sorts first.
+        keys.set("file:/run/dev.toml", &text).unwrap();
+        let local = "oci:/run/apps/a:1.0.0";
+        assert_eq!(
+            keys.repository_of("com.a.app", local, None).as_deref(),
+            Some("file:/run/dev.toml")
+        );
+        keys.set("A/first", &text).unwrap();
+        assert_eq!(
+            keys.repository_of("com.a.app", local, None).as_deref(),
+            Some("A/first")
+        );
+        assert_eq!(
+            keys.repository_of("com.a.app", local, Some("file:/run/dev.toml"))
+                .as_deref(),
+            Some("file:/run/dev.toml")
+        );
+        assert_eq!(
+            keys.repository_of("com.a.app", local, Some("file:/missing.toml")),
+            None
+        );
+        assert_eq!(
+            keys.repository_of("com.a.app", "ghcr.io/evil/a:1.0.0", Some("A/first")),
+            None
+        );
         // Kept across restarts.
         let again = Keys::load(&dir.join("keys.json"));
         assert!(again.usable(Some("o/repo"), "com.a.app").is_ok());

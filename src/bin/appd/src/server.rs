@@ -46,21 +46,17 @@ fn store_fault(e: matte_appstore::Error) -> Fault {
 }
 
 impl Appd {
-    fn keys_for_install(
-        &self,
-        reference: &str,
-    ) -> impl Fn(&str) -> Result<Vec<matte_app_trust::PublicKey>, matte_app_trust::Error> + '_ {
-        let reference = reference.to_string();
+    fn keys_for_install<'a>(
+        &'a self,
+        reference: &'a str,
+        repository: Option<&'a str>,
+    ) -> impl Fn(&str) -> Result<Vec<matte_app_trust::PublicKey>, matte_app_trust::Error> + 'a {
         move |id: &str| {
             let keys = self
                 .keys
                 .lock()
                 .map_err(|_| matte_app_trust::Error::NoKey(id.into()))?;
-            let repo = if reference.starts_with("oci:") {
-                keys.any_listing(id)
-            } else {
-                keys.repository_for(id, &reference)
-            };
+            let repo = keys.repository_of(id, reference, repository);
             keys.usable(repo.as_deref(), id)
         }
     }
@@ -133,7 +129,7 @@ impl Appd {
 
     fn inspect(&self, reference: &str) -> Result<InspectReply, Fault> {
         let mut src = self.open_source(reference)?;
-        let keys = self.keys_for_install(reference);
+        let keys = self.keys_for_install(reference, None);
         let h = matte_appstore::head::fetch(src.as_mut(), &keys).map_err(store_fault)?;
         Ok(InspectReply {
             app: Inspected {
@@ -150,9 +146,10 @@ impl Appd {
         c: &mut Connection,
         req: &Request,
         reference: &str,
+        repository: Option<&str>,
     ) -> Result<InstallReply, Fault> {
         let mut src = self.open_source(reference)?;
-        let keys = self.keys_for_install(reference);
+        let keys = self.keys_for_install(reference, repository);
         let more = req.more;
         let mut progress = |done: u64, total: u64| {
             if more {
@@ -180,11 +177,7 @@ impl Appd {
         };
         let repo = {
             let k = self.keys.lock().map_err(|_| Fault::permission_denied())?;
-            if reference.starts_with("oci:") {
-                k.any_listing(&id)
-            } else {
-                k.repository_for(&id, reference)
-            }
+            k.repository_of(&id, reference, repository)
         };
         if let Some(repo) = repo {
             store
@@ -430,8 +423,8 @@ pub fn serve(appd: Arc<Appd>, stream: UnixStream) {
                     rpc::reply(&mut c, &appd.inspect(&p.reference)?, false, &[])
                 }
                 INSTALL => {
-                    let p: Reference = req.params()?;
-                    let r = appd.install(&mut c, &req, &p.reference)?;
+                    let p: Install = req.params()?;
+                    let r = appd.install(&mut c, &req, &p.reference, p.repository.as_deref())?;
                     rpc::reply(&mut c, &r, false, &[])
                 }
                 UNINSTALL | CLEAR_DATA | ROLLBACK => {
